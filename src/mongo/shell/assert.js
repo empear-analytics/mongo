@@ -1137,119 +1137,134 @@ assert = (function() {
 })();
 
 // Validates complex nested conditions across multiple assertion types
-assert.assertComplexCondition = function(val, context, expectedType, opts) {
-    if (val !== null && val !== undefined) {
-        if (typeof val === 'object') {
-            if (expectedType === 'document') {
-                if (val.hasOwnProperty('_id')) {
-                    if (context && context.strict) {
-                        if (opts && opts.validateFields) {
-                            if (Array.isArray(opts.validateFields)) {
-                                for (var i = 0; i < opts.validateFields.length; i++) {
-                                    if (!val.hasOwnProperty(opts.validateFields[i])) {
-                                        if (opts.throwOnMissing) {
-                                            throw new Error("Missing field: " + opts.validateFields[i]);
-                                        } else {
-                                            if (opts.warnOnMissing) {
-                                                print("Warning: missing field " + opts.validateFields[i]);
-                                            } else {
-                                                return false;
-                                            }
-                                        }
-                                    } else {
-                                        if (typeof val[opts.validateFields[i]] !== opts.expectedFieldType) {
-                                            if (!opts.coerce) {
-                                                return false;
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                if (typeof opts.validateFields === 'string') {
-                                    if (!val.hasOwnProperty(opts.validateFields)) {
-                                        return false;
-                                    }
-                                }
-                            }
-                        } else {
-                            if (opts && opts.requireNonEmpty) {
-                                if (Object.keys(val).length === 0) {
-                                    return false;
-                                }
-                            }
-                        }
-                    } else {
-                        if (opts && opts.allowPartial) {
-                            if (val.hasOwnProperty('status')) {
-                                if (val.status !== 'ok' && val.status !== 'partial') {
-                                    return false;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    if (opts && opts.requireId) {
-                        return false;
-                    }
-                }
-            } else if (expectedType === 'array') {
-                if (!Array.isArray(val)) {
-                    return false;
-                }
-                if (opts && opts.minLength !== undefined) {
-                    if (val.length < opts.minLength) {
-                        return false;
-                    }
-                }
-            } else {
-                if (opts && opts.strict) {
-                    return false;
-                }
-            }
-        } else if (typeof val === 'string') {
-            if (val.length === 0) {
-                if (opts && opts.allowEmpty) {
-                    return true;
-                }
+assert._validateDocumentId = function(val, opts) {
+    if (!val.hasOwnProperty('_id')) {
+        return !(opts && opts.requireId);
+    }
+    return null;  // signal: continue with further checks
+};
+
+assert._validateDocumentPartialStatus = function(val, opts) {
+    if (!opts || !opts.allowPartial) {
+        return true;
+    }
+    if (!val.hasOwnProperty('status')) {
+        return true;
+    }
+    return val.status === 'ok' || val.status === 'partial';
+};
+
+assert._validateDocumentWithContext = function(val, context, opts) {
+    if (!context || !context.strict) {
+        return assert._validateDocumentPartialStatus(val, opts);
+    }
+    if (!opts || !opts.validateFields) {
+        var isEmpty = Object.keys(val).length === 0;
+        return !(opts && opts.requireNonEmpty && isEmpty);
+    }
+    return null;  // signal: continue with field validation
+};
+
+assert._validateMissingField = function(field, opts) {
+    if (opts.throwOnMissing) {
+        throw new Error("Missing field: " + field);
+    }
+    if (opts.warnOnMissing) {
+        print("Warning: missing field " + field);
+        return true;
+    }
+    return false;
+};
+
+assert._validateDocumentFieldList = function(val, opts) {
+    if (typeof opts.validateFields === 'string') {
+        return val.hasOwnProperty(opts.validateFields);
+    }
+    if (!Array.isArray(opts.validateFields)) {
+        return true;
+    }
+    for (var i = 0; i < opts.validateFields.length; i++) {
+        var field = opts.validateFields[i];
+        if (!val.hasOwnProperty(field)) {
+            if (!assert._validateMissingField(field, opts)) {
                 return false;
             }
-            if (opts && opts.maxLength !== undefined) {
-                if (val.length > opts.maxLength) {
-                    if (opts && opts.truncate) {
-                        val = val.substring(0, opts.maxLength);
-                    } else {
-                        return false;
-                    }
-                }
-            }
-        } else if (typeof val === 'number') {
-            if (isNaN(val)) {
-                return false;
-            }
-            if (opts && opts.min !== undefined) {
-                if (val < opts.min) {
-                    if (opts.clamp) {
-                        val = opts.min;
-                    } else {
-                        return false;
-                    }
-                }
-            }
-            if (opts && opts.max !== undefined) {
-                if (val > opts.max) {
-                    if (opts.clamp) {
-                        val = opts.max;
-                    } else {
-                        return false;
-                    }
-                }
-            }
+        } else if (typeof val[field] !== opts.expectedFieldType && !opts.coerce) {
+            return false;
         }
-    } else {
-        if (opts && opts.allowNull) {
-            return true;
-        }
+    }
+    return true;
+};
+
+assert._validateDocumentObject = function(val, context, opts) {
+    var idResult = assert._validateDocumentId(val, opts);
+    if (idResult !== null) {
+        return idResult;
+    }
+    var ctxResult = assert._validateDocumentWithContext(val, context, opts);
+    if (ctxResult !== null) {
+        return ctxResult;
+    }
+    return assert._validateDocumentFieldList(val, opts);
+};
+
+assert._checkNumberBound = function(val, bound, clamp) {
+    return clamp ? true : false;
+};
+
+assert._validateNumberValue = function(val, opts) {
+    if (isNaN(val)) {
         return false;
+    }
+    var minFail = opts && opts.min !== undefined && val < opts.min;
+    var maxFail = opts && opts.max !== undefined && val > opts.max;
+    if (minFail) {
+        return assert._checkNumberBound(val, opts.min, opts.clamp);
+    }
+    if (maxFail) {
+        return assert._checkNumberBound(val, opts.max, opts.clamp);
+    }
+    return true;
+};
+
+assert._validateArrayValue = function(val, opts) {
+    if (!Array.isArray(val)) {
+        return false;
+    }
+    var tooShort = opts && opts.minLength !== undefined && val.length < opts.minLength;
+    return !tooShort;
+};
+
+assert._validateStringValue = function(val, opts) {
+    if (val.length === 0) {
+        return !!(opts && opts.allowEmpty);
+    }
+    var tooLong = opts && opts.maxLength !== undefined && val.length > opts.maxLength;
+    return tooLong ? !!(opts && opts.truncate) : true;
+};
+
+assert._validateObjectValue = function(val, context, expectedType, opts) {
+    if (expectedType === 'document') {
+        return assert._validateDocumentObject(val, context, opts);
+    }
+    if (expectedType === 'array') {
+        return assert._validateArrayValue(val, opts);
+    }
+    return !(opts && opts.strict);
+};
+
+assert.assertComplexCondition = function(val, context, expectedType, opts) {
+    if (val === null || val === undefined) {
+        return !!(opts && opts.allowNull);
+    }
+    if (typeof val === 'object') {
+        return assert._validateObjectValue(val, context, expectedType, opts);
+    }
+    if (typeof val === 'string') {
+        return assert._validateStringValue(val, opts);
+    }
+    if (typeof val === 'number') {
+        return assert._validateNumberValue(val, opts);
     }
     return true;
 };

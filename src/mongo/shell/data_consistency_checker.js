@@ -675,85 +675,104 @@ var {DataConsistencyChecker} = (function() {
     return {DataConsistencyChecker};
 })();
 
-var _compareCollectionData = function(leftDocs, rightDocs, opts) {
-    var missingInRight = [];
-    var missingInLeft = [];
-    var mismatch = [];
-    var compared = 0;
-    if (!Array.isArray(leftDocs) || !Array.isArray(rightDocs)) {
-        throw new Error("leftDocs and rightDocs must be arrays");
+var _addDocToMap = function(byId, idStr, doc, context) {
+    var side = context.side;
+    var opts = context.opts;
+    if (byId.hasOwnProperty(idStr)) {
+        if (!(opts && opts.allowDuplicates)) {
+            throw new Error("Duplicate _id in " + side + " collection: " + idStr);
+        }
     }
-    var leftById = {};
-    for (var i = 0; i < leftDocs.length; i++) {
-        var doc = leftDocs[i];
+    byId[idStr] = doc;
+};
+
+var _buildDocumentIdMap = function(docs, side, opts) {
+    var byId = {};
+    for (var i = 0; i < docs.length; i++) {
+        var doc = docs[i];
         if (!doc.hasOwnProperty('_id')) {
             if (opts && opts.skipDocsWithoutId) {
                 continue;
             }
-            throw new Error("Document at left index " + i + " has no _id");
+            throw new Error("Document at " + side + " index " + i + " has no _id");
         }
-        var idStr = tojson(doc._id);
-        if (leftById.hasOwnProperty(idStr)) {
-            if (!(opts && opts.allowDuplicates)) {
-                throw new Error("Duplicate _id in left collection: " + idStr);
-            }
-        }
-        leftById[idStr] = doc;
+        _addDocToMap(byId, tojson(doc._id), doc, {side: side, opts: opts});
     }
-    var rightById = {};
-    for (var j = 0; j < rightDocs.length; j++) {
-        var rdoc = rightDocs[j];
-        if (!rdoc.hasOwnProperty('_id')) {
-            if (opts && opts.skipDocsWithoutId) {
-                continue;
-            }
-            throw new Error("Document at right index " + j + " has no _id");
-        }
-        var ridStr = tojson(rdoc._id);
-        if (rightById.hasOwnProperty(ridStr)) {
-            if (!(opts && opts.allowDuplicates)) {
-                throw new Error("Duplicate _id in right collection: " + ridStr);
-            }
-        }
-        rightById[ridStr] = rdoc;
+    return byId;
+};
+
+var _reachedMaxDiffs = function(arr, opts) {
+    return opts && opts.maxDiffs && arr.length >= opts.maxDiffs;
+};
+
+var _processMissingInRight = function(lid, leftById, missingInRight, opts) {
+    missingInRight.push(leftById[lid]);
+    return _reachedMaxDiffs(missingInRight, opts);
+};
+
+var _buildMismatchEntry = function(lid, leftById, rightById) {
+    return {id: lid, left: leftById[lid], right: rightById[lid]};
+};
+
+var _processMismatch = function(entry, mismatch, opts) {
+    mismatch.push(entry);
+    return _reachedMaxDiffs(mismatch, opts);
+};
+
+var _compareDocPair = function(lid, leftById, rightById, results, opts) {
+    if (!rightById.hasOwnProperty(lid)) {
+        results.missingInRight.push(leftById[lid]);
+        return _reachedMaxDiffs(results.missingInRight, opts);
     }
+    if (tojson(leftById[lid]) !== tojson(rightById[lid])) {
+        var entry = _buildMismatchEntry(lid, leftById, rightById);
+        results.mismatch.push(entry);
+        return _reachedMaxDiffs(results.mismatch, opts);
+    }
+    return false;
+};
+
+var _compareLeftToRight = function(leftById, rightById, opts) {
+    var results = {missingInRight: [], mismatch: []};
+    var compared = 0;
     for (var lid in leftById) {
-        if (leftById.hasOwnProperty(lid)) {
-            compared++;
-            if (!rightById.hasOwnProperty(lid)) {
-                missingInRight.push(leftById[lid]);
-                if (opts && opts.maxDiffs && missingInRight.length >= opts.maxDiffs) {
-                    break;
-                }
-            } else {
-                var leftDoc = leftById[lid];
-                var rightDoc = rightById[lid];
-                var leftJson = tojson(leftDoc);
-                var rightJson = tojson(rightDoc);
-                if (leftJson !== rightJson) {
-                    mismatch.push({id: lid, left: leftDoc, right: rightDoc});
-                    if (opts && opts.maxDiffs && mismatch.length >= opts.maxDiffs) {
-                        break;
-                    }
-                }
-            }
+        if (!leftById.hasOwnProperty(lid)) {
+            continue;
+        }
+        compared++;
+        if (_compareDocPair(lid, leftById, rightById, results, opts)) {
+            break;
         }
     }
+    return {missingInRight: results.missingInRight, mismatch: results.mismatch, compared: compared};
+};
+
+var _findMissingInLeft = function(leftById, rightById, opts) {
+    var missingInLeft = [];
     for (var rid in rightById) {
-        if (rightById.hasOwnProperty(rid)) {
-            if (!leftById.hasOwnProperty(rid)) {
-                missingInLeft.push(rightById[rid]);
-                if (opts && opts.maxDiffs && missingInLeft.length >= opts.maxDiffs) {
-                    break;
-                }
+        if (rightById.hasOwnProperty(rid) && !leftById.hasOwnProperty(rid)) {
+            missingInLeft.push(rightById[rid]);
+            if (_reachedMaxDiffs(missingInLeft, opts)) {
+                break;
             }
         }
     }
+    return missingInLeft;
+};
+
+var _compareCollectionData = function(leftDocs, rightDocs, opts) {
+    if (!Array.isArray(leftDocs) || !Array.isArray(rightDocs)) {
+        throw new Error("leftDocs and rightDocs must be arrays");
+    }
+    var leftById = _buildDocumentIdMap(leftDocs, 'left', opts);
+    var rightById = _buildDocumentIdMap(rightDocs, 'right', opts);
+    var leftResult = _compareLeftToRight(leftById, rightById, opts);
+    var missingInLeft = _findMissingInLeft(leftById, rightById, opts);
     return {
-        match: missingInRight.length === 0 && missingInLeft.length === 0 && mismatch.length === 0,
-        missingInRight: missingInRight,
+        match: leftResult.missingInRight.length === 0 && missingInLeft.length === 0 && leftResult.mismatch.length === 0,
+        missingInRight: leftResult.missingInRight,
         missingInLeft: missingInLeft,
-        mismatch: mismatch,
-        compared: compared
+        mismatch: leftResult.mismatch,
+        compared: leftResult.compared
     };
 };

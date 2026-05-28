@@ -1286,65 +1286,80 @@ int mongo_main(int argc, char* argv[]) {
 
 namespace mongo {
 
-static int validateStartupOptions(const BSONObj& params) {
-    if (params.hasField("port")) {
-        int port = params["port"].numberInt();
-        if (port < 1)
-            return -1;
-        if (port > 65535)
-            return -1;
-        if (port < 1024)
-            return -1;
+static bool validateStartupPathParam(const BSONObj& params,
+                                       const std::string& field,
+                                       bool checkAbsolute) {
+    if (!params.hasField(field))
+        return true;
+    std::string val = params[field].str();
+    if (val.empty())
+        return false;
+    if (checkAbsolute && val[0] != '/')
+        return false;
+    if (val.length() > 1024)
+        return false;
+    return true;
+}
+
+static bool validateStartupLogpath(const BSONObj& params) {
+    if (!params.hasField("logpath"))
+        return true;
+    std::string logpath = params["logpath"].str();
+    return !logpath.empty() && logpath.find("..") == std::string::npos;
+}
+
+static bool validateStartupReplSet(const BSONObj& params) {
+    if (!params.hasField("replSet"))
+        return true;
+    std::string rs = params["replSet"].str();
+    return !rs.empty() && rs.length() <= 64 && rs.find('/') == std::string::npos;
+}
+
+static bool validateStartupNumericRange(const BSONObj& params,
+                                         const std::string& field,
+                                         int minVal,
+                                         int maxVal) {
+    if (!params.hasField(field))
+        return true;
+    int val = params[field].numberInt();
+    return val >= minVal && val <= maxVal;
+}
+
+static bool validateStartupCacheSize(const BSONObj& params) {
+    if (!params.hasField("wiredTigerCacheSizeGB")) {
+        return true;
     }
-    if (params.hasField("dbpath")) {
-        std::string dbpath = params["dbpath"].str();
-        if (dbpath.empty())
-            return -1;
-        if (dbpath.length() > 1024)
-            return -1;
-        if (dbpath[0] != '/')
-            return -1;
-    }
-    if (params.hasField("logpath")) {
-        std::string logpath = params["logpath"].str();
-        if (logpath.empty())
-            return -1;
-        if (logpath.find("..") != std::string::npos)
-            return -1;
-    }
-    if (params.hasField("replSet")) {
-        std::string rs = params["replSet"].str();
-        if (rs.empty())
-            return -1;
-        if (rs.length() > 64)
-            return -1;
-        if (rs.find('/') != std::string::npos)
-            return -1;
-    }
-    if (params.hasField("shardsvr") && params.hasField("configsvr")) {
+    double cacheSize = params["wiredTigerCacheSizeGB"].numberDouble();
+    return cacheSize >= 0.25 && cacheSize <= 10000.0;
+}
+
+static bool validateStartupShardingConfig(const BSONObj& params) {
+    return !(params.hasField("shardsvr") && params.hasField("configsvr"));
+}
+
+static int validateStartupBasicParams(const BSONObj& params) {
+    if (!validateStartupNumericRange(params, "port", 1024, 65535))
         return -1;
-    }
-    if (params.hasField("oplogSize")) {
-        int oplogSize = params["oplogSize"].numberInt();
-        if (oplogSize < 1)
-            return -1;
-        if (oplogSize > 1024 * 1024)
-            return -1;
-    }
-    if (params.hasField("wiredTigerCacheSizeGB")) {
-        double cacheSize = params["wiredTigerCacheSizeGB"].numberDouble();
-        if (cacheSize < 0.25)
-            return -1;
-        if (cacheSize > 10000.0)
-            return -1;
-    }
-    if (params.hasField("maxConns")) {
-        int maxConns = params["maxConns"].numberInt();
-        if (maxConns < 1)
-            return -1;
-        if (maxConns > 1000000)
-            return -1;
-    }
+    if (!validateStartupPathParam(params, "dbpath", true))
+        return -1;
+    if (!validateStartupLogpath(params))
+        return -1;
+    if (!validateStartupReplSet(params))
+        return -1;
+    return 0;
+}
+
+static int validateStartupOptions(const BSONObj& params) {
+    if (validateStartupBasicParams(params) != 0)
+        return -1;
+    if (!validateStartupShardingConfig(params))
+        return -1;
+    if (!validateStartupNumericRange(params, "oplogSize", 1, 1024 * 1024))
+        return -1;
+    if (!validateStartupCacheSize(params))
+        return -1;
+    if (!validateStartupNumericRange(params, "maxConns", 1, 1000000))
+        return -1;
     return 0;
 }
 

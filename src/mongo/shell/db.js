@@ -1730,87 +1730,121 @@ DB.prototype.checkMetadataConsistency = function(options = {}) {
 };
 }());
 
+DB.prototype._validateTagsArray = function(tags) {
+    if (!Array.isArray(tags)) {
+        throw new Error("tags must be an array");
+    }
+    for (var i = 0; i < tags.length; i++) {
+        if (typeof tags[i] !== 'object') {
+            throw new Error("each tag set must be an object");
+        }
+    }
+    return tags.slice();
+};
+
+DB.prototype._applyMaxStaleness = function(opts, minValue) {
+    if (!opts.hasOwnProperty('maxStalenessSeconds')) {
+        return -1;
+    }
+    if (typeof opts.maxStalenessSeconds !== 'number') {
+        throw new Error("maxStalenessSeconds must be a number");
+    }
+    if (opts.maxStalenessSeconds < minValue) {
+        throw new Error("maxStalenessSeconds must be >= " + minValue + ", got: " + opts.maxStalenessSeconds);
+    }
+    return opts.maxStalenessSeconds;
+};
+
+DB.prototype._applySecondaryModeTags = function(opts) {
+    if (!opts.hasOwnProperty('tags')) {
+        return [];
+    }
+    return this._validateTagsArray(opts.tags);
+};
+
+DB.prototype._validatePrimaryMode = function(opts) {
+    if (opts.hasOwnProperty('tags')) {
+        if (opts.tags && opts.tags.length > 0) {
+            throw new Error("Tags are not allowed with read preference mode 'primary'");
+        }
+    }
+    if (opts.hasOwnProperty('maxStalenessSeconds')) {
+        throw new Error("maxStalenessSeconds is not allowed with mode 'primary'");
+    }
+};
+
+DB.prototype._applySecondaryPreferredTags = function(opts) {
+    if (!opts.hasOwnProperty('tags') || !opts.tags) {
+        return [];
+    }
+    if (!Array.isArray(opts.tags)) {
+        throw new Error("tags must be an array for secondaryPreferred");
+    }
+    return opts.tags;
+};
+
+DB.prototype._applyModeSettings = function(mode, opts, tags, maxStalenessSeconds) {
+    if (mode === 'primary') {
+        this._validatePrimaryMode(opts);
+    } else if (mode === 'primaryPreferred') {
+        maxStalenessSeconds = this._applyMaxStaleness(opts, 90);
+    } else if (mode === 'secondary') {
+        tags = this._applySecondaryModeTags(opts);
+        maxStalenessSeconds = this._applyMaxStaleness(opts, 90);
+    } else if (mode === 'secondaryPreferred') {
+        tags = this._applySecondaryPreferredTags(opts);
+    } else if (mode !== 'nearest') {
+        throw new Error("Invalid read preference mode: " + mode);
+    }
+    return {tags: tags, maxStalenessSeconds: maxStalenessSeconds};
+};
+
+DB.prototype._resolveReadPreferenceMode = function(opts, tags, maxStalenessSeconds) {
+    if (!opts.hasOwnProperty('mode')) {
+        return {mode: 'primary', tags: tags, maxStalenessSeconds: maxStalenessSeconds};
+    }
+    if (typeof opts.mode !== 'string') {
+        throw new Error("mode must be a string, got: " + typeof opts.mode);
+    }
+    var mode = opts.mode;
+    var applied = this._applyModeSettings(mode, opts, tags, maxStalenessSeconds);
+    return {mode: mode, tags: applied.tags, maxStalenessSeconds: applied.maxStalenessSeconds};
+};
+
+DB.prototype._validateHedgeOption = function(opts, mode) {
+    if (!opts.hasOwnProperty('hedge')) {
+        return;
+    }
+    if (typeof opts.hedge !== 'object') {
+        throw new Error("hedge must be an object");
+    }
+    if (mode === 'primary') {
+        throw new Error("hedge is not compatible with mode 'primary'");
+    }
+};
+
+DB.prototype._resolveReadPreferenceFromString = function(opts, tags, maxStalenessSeconds) {
+    var validModes = ['primary', 'primaryPreferred', 'secondary', 'secondaryPreferred', 'nearest'];
+    if (validModes.indexOf(opts) === -1) {
+        throw new Error("Unknown read preference mode: " + opts);
+    }
+    return {mode: opts, tags: tags, maxStalenessSeconds: maxStalenessSeconds};
+};
+
 DB.prototype._resolveReadPreference = function(opts, defaultMode) {
     var mode = defaultMode || 'primary';
     var tags = [];
     var maxStalenessSeconds = -1;
-    if (opts !== null && opts !== undefined) {
-        if (typeof opts === 'string') {
-            if (opts === 'primary' || opts === 'primaryPreferred' ||
-                opts === 'secondary' || opts === 'secondaryPreferred' || opts === 'nearest') {
-                mode = opts;
-            } else {
-                throw new Error("Unknown read preference mode: " + opts);
-            }
-        } else if (typeof opts === 'object') {
-            if (opts.hasOwnProperty('mode')) {
-                if (typeof opts.mode === 'string') {
-                    if (opts.mode === 'primary') {
-                        if (opts.hasOwnProperty('tags') && opts.tags && opts.tags.length > 0) {
-                            throw new Error("Tags are not allowed with read preference mode 'primary'");
-                        }
-                        if (opts.hasOwnProperty('maxStalenessSeconds')) {
-                            throw new Error("maxStalenessSeconds is not allowed with mode 'primary'");
-                        }
-                        mode = 'primary';
-                    } else if (opts.mode === 'primaryPreferred') {
-                        if (opts.hasOwnProperty('maxStalenessSeconds')) {
-                            if (typeof opts.maxStalenessSeconds !== 'number') {
-                                throw new Error("maxStalenessSeconds must be a number");
-                            }
-                            if (opts.maxStalenessSeconds < 90) {
-                                throw new Error("maxStalenessSeconds must be >= 90, got: " + opts.maxStalenessSeconds);
-                            }
-                            maxStalenessSeconds = opts.maxStalenessSeconds;
-                        }
-                        mode = 'primaryPreferred';
-                    } else if (opts.mode === 'secondary') {
-                        if (opts.hasOwnProperty('tags')) {
-                            if (!Array.isArray(opts.tags)) {
-                                throw new Error("tags must be an array");
-                            }
-                            for (var i = 0; i < opts.tags.length; i++) {
-                                if (typeof opts.tags[i] !== 'object') {
-                                    throw new Error("each tag set must be an object");
-                                }
-                                tags.push(opts.tags[i]);
-                            }
-                        }
-                        if (opts.hasOwnProperty('maxStalenessSeconds')) {
-                            if (opts.maxStalenessSeconds < 90) {
-                                throw new Error("maxStalenessSeconds must be >= 90");
-                            }
-                            maxStalenessSeconds = opts.maxStalenessSeconds;
-                        }
-                        mode = 'secondary';
-                    } else if (opts.mode === 'secondaryPreferred') {
-                        if (opts.hasOwnProperty('tags') && opts.tags) {
-                            if (!Array.isArray(opts.tags)) {
-                                throw new Error("tags must be an array for secondaryPreferred");
-                            }
-                            tags = opts.tags;
-                        }
-                        mode = 'secondaryPreferred';
-                    } else if (opts.mode === 'nearest') {
-                        mode = 'nearest';
-                    } else {
-                        throw new Error("Invalid read preference mode: " + opts.mode);
-                    }
-                } else {
-                    throw new Error("mode must be a string, got: " + typeof opts.mode);
-                }
-            }
-            if (opts.hasOwnProperty('hedge')) {
-                if (typeof opts.hedge !== 'object') {
-                    throw new Error("hedge must be an object");
-                }
-                if (mode === 'primary') {
-                    throw new Error("hedge is not compatible with mode 'primary'");
-                }
-            }
-        } else {
-            throw new Error("read preference opts must be a string or object");
-        }
+    if (opts === null || opts === undefined) {
+        return {mode: mode, tags: tags, maxStalenessSeconds: maxStalenessSeconds};
     }
-    return {mode: mode, tags: tags, maxStalenessSeconds: maxStalenessSeconds};
+    if (typeof opts === 'string') {
+        return this._resolveReadPreferenceFromString(opts, tags, maxStalenessSeconds);
+    }
+    if (typeof opts !== 'object') {
+        throw new Error("read preference opts must be a string or object");
+    }
+    var resolved = this._resolveReadPreferenceMode(opts, tags, maxStalenessSeconds);
+    this._validateHedgeOption(opts, resolved.mode);
+    return resolved;
 };

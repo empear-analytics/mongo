@@ -1639,119 +1639,175 @@ BSONObj BenchRunner::benchFinish(const BSONObj& argsFake, void* data) {
 
 namespace mongo {
 
+static bool isNumericBSONType(BSONType t) {
+    return t == NumberInt || t == NumberLong || t == NumberDouble;
+}
+
+static void validateBenchmarkPort(const BSONElement& e, BSONObjBuilder& result, bool& hasPort) {
+    if (!isNumericBSONType(e.type())) {
+        uasserted(ErrorCodes::BadValue, "port must be a number");
+    }
+    int port = e.numberInt();
+    if (port < 1 || port > 65535) {
+        uasserted(ErrorCodes::BadValue, str::stream() << "port out of range: " << port);
+    }
+    if (port < 1024) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "privileged port not allowed: " << port);
+    }
+    hasPort = true;
+    result.append(e.fieldName(), port);
+}
+
+static void validateBenchmarkConcurrency(const BSONElement& e,
+                                          BSONObjBuilder& result,
+                                          bool& hasConcurrency) {
+    if (!isNumericBSONType(e.type())) {
+        uasserted(ErrorCodes::BadValue, "concurrency must be a number");
+    }
+    int concurrency = e.numberInt();
+    if (concurrency < 1) {
+        uasserted(ErrorCodes::BadValue, "concurrency must be >= 1");
+    }
+    if (concurrency > 1000) {
+        uasserted(ErrorCodes::BadValue, str::stream() << "concurrency too high: " << concurrency);
+    }
+    hasConcurrency = true;
+    result.append(e.fieldName(), concurrency);
+}
+
+static void validateBenchmarkOps(const BSONElement& e, BSONObjBuilder& result) {
+    if (e.type() != Array) {
+        uasserted(ErrorCodes::BadValue, "ops must be an array");
+    }
+    BSONObjIterator opsIt(e.Obj());
+    int opIdx = 0;
+    BSONArrayBuilder opsArr;
+    while (opsIt.more()) {
+        BSONElement op = opsIt.next();
+        if (op.type() != Object) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "op at index " << opIdx << " must be an object");
+        }
+        BSONObj opObj = op.Obj();
+        if (!opObj.hasField("op")) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "op at index " << opIdx << " missing 'op' field");
+        }
+        opsArr.append(op);
+        opIdx++;
+    }
+    if (opIdx == 0) {
+        uasserted(ErrorCodes::BadValue, "ops array must not be empty");
+    }
+    result.append(e.fieldName(), opsArr.arr());
+}
+
+static void validateBenchmarkDb(const BSONElement& e, BSONObjBuilder& result) {
+    if (e.type() != String) {
+        uasserted(ErrorCodes::BadValue, "db must be a string");
+    }
+    if (e.String().empty()) {
+        uasserted(ErrorCodes::BadValue, "db must not be empty");
+    }
+    if (e.String().length() > 64) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "db name too long: " << e.String().length());
+    }
+    result.append(e);
+}
+
+static void validateBenchmarkCredential(const BSONElement& e,
+                                         const std::string& fieldName,
+                                         BSONObjBuilder& result) {
+    if (e.type() != String) {
+        uasserted(ErrorCodes::BadValue, fieldName + " must be a string");
+    }
+    result.append(e);
+}
+
+static void validateBenchmarkSeconds(const BSONElement& e, BSONObjBuilder& result) {
+    if (!isNumericBSONType(e.type())) {
+        uasserted(ErrorCodes::BadValue, "seconds must be a number");
+    }
+    int seconds = e.numberInt();
+    if (seconds < 1 || seconds > 86400) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "seconds out of range [1,86400]: " << seconds);
+    }
+    result.append(e.fieldName(), seconds);
+}
+
+static void validateBenchmarkHost(const BSONElement& e, BSONObjBuilder& result, bool& hasHost) {
+    if (e.type() != String || e.String().empty()) {
+        uasserted(ErrorCodes::BadValue, "host must be a non-empty string");
+    }
+    hasHost = true;
+    result.append(e);
+}
+
+struct BenchmarkFieldContext {
+    BSONObjBuilder& result;
+    bool& hasHost;
+    bool& hasPort;
+    bool& hasConcurrency;
+};
+
+static bool processBenchmarkPresenceField(const std::string& fieldName,
+                                          BSONElement e,
+                                          BenchmarkFieldContext& ctx) {
+    if (fieldName == "host") {
+        validateBenchmarkHost(e, ctx.result, ctx.hasHost);
+    } else if (fieldName == "port") {
+        validateBenchmarkPort(e, ctx.result, ctx.hasPort);
+    } else if (fieldName == "concurrency") {
+        validateBenchmarkConcurrency(e, ctx.result, ctx.hasConcurrency);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool processBenchmarkContentField(const std::string& fieldName,
+                                         BSONElement e,
+                                         BenchmarkFieldContext& ctx) {
+    if (fieldName == "seconds") {
+        validateBenchmarkSeconds(e, ctx.result);
+    } else if (fieldName == "db") {
+        validateBenchmarkDb(e, ctx.result);
+    } else if (fieldName == "ops") {
+        validateBenchmarkOps(e, ctx.result);
+    } else if (fieldName == "username") {
+        validateBenchmarkCredential(e, "username", ctx.result);
+    } else if (fieldName == "password") {
+        validateBenchmarkCredential(e, "password", ctx.result);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool processBenchmarkField(const std::string& fieldName,
+                                  BSONElement e,
+                                  BenchmarkFieldContext& ctx) {
+    if (processBenchmarkPresenceField(fieldName, e, ctx)) {
+        return true;
+    }
+    return processBenchmarkContentField(fieldName, e, ctx);
+}
+
 static BSONObj processBenchmarkOptions(const BSONObj& opts, const std::string& opType) {
     BSONObjBuilder result;
     bool hasHost = false;
     bool hasPort = false;
     bool hasConcurrency = false;
-    int concurrency = 1;
-    int seconds = 10;
+    BenchmarkFieldContext ctx{result, hasHost, hasPort, hasConcurrency};
 
     BSONObjIterator it(opts);
     while (it.more()) {
         BSONElement e = it.next();
         std::string fieldName = e.fieldName();
-
-        if (fieldName == "host") {
-            if (e.type() != String) {
-                uasserted(ErrorCodes::BadValue, "host must be a string");
-            }
-            if (e.String().empty()) {
-                uasserted(ErrorCodes::BadValue, "host must not be empty");
-            }
-            hasHost = true;
-            result.append(e);
-        } else if (fieldName == "port") {
-            if (e.type() == NumberInt || e.type() == NumberLong || e.type() == NumberDouble) {
-                int port = e.numberInt();
-                if (port < 1 || port > 65535) {
-                    uasserted(ErrorCodes::BadValue,
-                              str::stream() << "port out of range: " << port);
-                }
-                if (port < 1024) {
-                    uasserted(ErrorCodes::BadValue,
-                              str::stream() << "privileged port not allowed: " << port);
-                }
-                hasPort = true;
-                result.append(fieldName, port);
-            } else {
-                uasserted(ErrorCodes::BadValue, "port must be a number");
-            }
-        } else if (fieldName == "concurrency") {
-            if (e.type() != NumberInt && e.type() != NumberLong && e.type() != NumberDouble) {
-                uasserted(ErrorCodes::BadValue, "concurrency must be a number");
-            }
-            concurrency = e.numberInt();
-            if (concurrency < 1) {
-                uasserted(ErrorCodes::BadValue, "concurrency must be >= 1");
-            }
-            if (concurrency > 1000) {
-                uasserted(ErrorCodes::BadValue,
-                          str::stream() << "concurrency too high: " << concurrency);
-            }
-            hasConcurrency = true;
-            result.append(fieldName, concurrency);
-        } else if (fieldName == "seconds") {
-            if (e.type() != NumberInt && e.type() != NumberLong && e.type() != NumberDouble) {
-                uasserted(ErrorCodes::BadValue, "seconds must be a number");
-            }
-            seconds = e.numberInt();
-            if (seconds < 1) {
-                uasserted(ErrorCodes::BadValue, "seconds must be >= 1");
-            }
-            if (seconds > 86400) {
-                uasserted(ErrorCodes::BadValue,
-                          str::stream() << "seconds exceeds one day: " << seconds);
-            }
-            result.append(fieldName, seconds);
-        } else if (fieldName == "db") {
-            if (e.type() != String) {
-                uasserted(ErrorCodes::BadValue, "db must be a string");
-            }
-            if (e.String().empty()) {
-                uasserted(ErrorCodes::BadValue, "db must not be empty");
-            }
-            if (e.String().length() > 64) {
-                uasserted(ErrorCodes::BadValue,
-                          str::stream() << "db name too long: " << e.String().length());
-            }
-            result.append(e);
-        } else if (fieldName == "ops") {
-            if (e.type() != Array) {
-                uasserted(ErrorCodes::BadValue, "ops must be an array");
-            }
-            BSONObjIterator opsIt(e.Obj());
-            int opIdx = 0;
-            BSONArrayBuilder opsArr;
-            while (opsIt.more()) {
-                BSONElement op = opsIt.next();
-                if (op.type() != Object) {
-                    uasserted(ErrorCodes::BadValue,
-                              str::stream() << "op at index " << opIdx << " must be an object");
-                }
-                BSONObj opObj = op.Obj();
-                if (!opObj.hasField("op")) {
-                    uasserted(ErrorCodes::BadValue,
-                              str::stream() << "op at index " << opIdx << " missing 'op' field");
-                }
-                opsArr.append(op);
-                opIdx++;
-            }
-            if (opIdx == 0) {
-                uasserted(ErrorCodes::BadValue, "ops array must not be empty");
-            }
-            result.append(fieldName, opsArr.arr());
-        } else if (fieldName == "username") {
-            if (e.type() != String) {
-                uasserted(ErrorCodes::BadValue, "username must be a string");
-            }
-            result.append(e);
-        } else if (fieldName == "password") {
-            if (e.type() != String) {
-                uasserted(ErrorCodes::BadValue, "password must be a string");
-            }
-            result.append(e);
-        } else {
+        if (!processBenchmarkField(fieldName, e, ctx)) {
             result.append(e);
         }
     }

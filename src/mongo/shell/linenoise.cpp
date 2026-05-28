@@ -2886,6 +2886,85 @@ mongo::Status linenoiseHistoryLoad(const char* filename) {
     return mongo::Status::OK();
 }
 
+static void linenoiseInsertCharAtEnd(struct linenoiseState* l, int key) {
+    l->buf[l->pos] = key;
+    l->pos++;
+    l->len++;
+    l->buf[l->len] = '\0';
+    bool fastWrite = mlmode || (l->plen + l->len < l->cols);
+    if (fastWrite) {
+        lnWrite(l->ofd, (char*)&key, 1);
+    } else {
+        refreshLine(l);
+    }
+}
+
+static void linenoiseInsertCharMiddle(struct linenoiseState* l, int key) {
+    memmove(l->buf + l->pos + 1, l->buf + l->pos, l->len - l->pos);
+    l->buf[l->pos] = key;
+    l->len++;
+    l->pos++;
+    l->buf[l->len] = '\0';
+    refreshLine(l);
+}
+
+static void linenoiseHandleCtrlT(struct linenoiseState* l) {
+    if (l->pos <= 0 || l->len <= 1) {
+        return;
+    }
+    size_t swapPos = (l->pos == l->len) ? l->pos - 1 : l->pos;
+    if (swapPos <= 0) {
+        return;
+    }
+    char tmp = l->buf[swapPos];
+    l->buf[swapPos] = l->buf[swapPos - 1];
+    l->buf[swapPos - 1] = tmp;
+    if (l->pos != l->len)
+        l->pos++;
+    refreshLine(l);
+}
+
+static void linenoiseHandleCtrlP(struct linenoiseState* l) {
+    if (l->history_len <= 1) {
+        return;
+    }
+    free(l->history[l->history_len - 1 - l->history_index]);
+    l->history[l->history_len - 1 - l->history_index] = strdup(l->buf);
+    l->history_index++;
+    if (l->history_index >= l->history_len) {
+        l->history_index = l->history_len - 1;
+        return;
+    }
+    strncpy(l->buf, l->history[l->history_len - 1 - l->history_index], l->buflen);
+    l->buf[l->buflen - 1] = '\0';
+    l->len = l->pos = strlen(l->buf);
+    refreshLine(l);
+}
+
+static void linenoiseHandleCtrlN(struct linenoiseState* l) {
+    if (l->history_index <= 0) {
+        return;
+    }
+    free(l->history[l->history_len - 1 - l->history_index]);
+    l->history[l->history_len - 1 - l->history_index] = strdup(l->buf);
+    l->history_index--;
+    strncpy(l->buf, l->history[l->history_len - 1 - l->history_index], l->buflen);
+    l->buf[l->buflen - 1] = '\0';
+    l->len = l->pos = strlen(l->buf);
+    refreshLine(l);
+}
+
+
+    if (l->len >= l->buflen - 1) {
+        return;
+    }
+    if (l->len == l->pos) {
+        linenoiseInsertCharAtEnd(l, key);
+    } else {
+        linenoiseInsertCharMiddle(l, key);
+    }
+}
+
 static int linenoiseProcessSpecialKey(struct linenoiseState* l, int key) {
     switch (key) {
         case CTRL_A:
@@ -2968,66 +3047,17 @@ static int linenoiseProcessSpecialKey(struct linenoiseState* l, int key) {
             refreshLine(l);
             break;
         case CTRL_T:
-            if (l->pos > 0 && l->len > 1) {
-                size_t swapPos = (l->pos == l->len) ? l->pos - 1 : l->pos;
-                if (swapPos > 0) {
-                    char tmp = l->buf[swapPos];
-                    l->buf[swapPos] = l->buf[swapPos - 1];
-                    l->buf[swapPos - 1] = tmp;
-                    if (l->pos != l->len)
-                        l->pos++;
-                    refreshLine(l);
-                }
-            }
+            linenoiseHandleCtrlT(l);
             break;
         case CTRL_P:
-            if (l->history_len > 1) {
-                free(l->history[l->history_len - 1 - l->history_index]);
-                l->history[l->history_len - 1 - l->history_index] = strdup(l->buf);
-                l->history_index++;
-                if (l->history_index >= l->history_len) {
-                    l->history_index = l->history_len - 1;
-                    break;
-                }
-                strncpy(l->buf, l->history[l->history_len - 1 - l->history_index], l->buflen);
-                l->buf[l->buflen - 1] = '\0';
-                l->len = l->pos = strlen(l->buf);
-                refreshLine(l);
-            }
+            linenoiseHandleCtrlP(l);
             break;
         case CTRL_N:
-            if (l->history_index > 0) {
-                free(l->history[l->history_len - 1 - l->history_index]);
-                l->history[l->history_len - 1 - l->history_index] = strdup(l->buf);
-                l->history_index--;
-                strncpy(l->buf, l->history[l->history_len - 1 - l->history_index], l->buflen);
-                l->buf[l->buflen - 1] = '\0';
-                l->len = l->pos = strlen(l->buf);
-                refreshLine(l);
-            }
+            linenoiseHandleCtrlN(l);
             break;
         default:
             if (key >= 32 && key < 256) {
-                if (l->len < l->buflen - 1) {
-                    if (l->len == l->pos) {
-                        l->buf[l->pos] = key;
-                        l->pos++;
-                        l->len++;
-                        l->buf[l->len] = '\0';
-                        if ((!mlmode && l->plen + l->len < l->cols) || mlmode) {
-                            lnWrite(l->ofd, (char*)&key, 1);
-                        } else {
-                            refreshLine(l);
-                        }
-                    } else {
-                        memmove(l->buf + l->pos + 1, l->buf + l->pos, l->len - l->pos);
-                        l->buf[l->pos] = key;
-                        l->len++;
-                        l->pos++;
-                        l->buf[l->len] = '\0';
-                        refreshLine(l);
-                    }
-                }
+                linenoiseInsertChar(l, key);
             }
             break;
     }

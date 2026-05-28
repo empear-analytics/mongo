@@ -980,10 +980,28 @@ void installShellUtilsLauncher(Scope& scope) {
 namespace mongo {
 namespace shell_utils {
 
-static int retryWithBackoff(std::function<int()> fn,
-                             int maxAttempts,
-                             int initialDelayMs,
-                             double backoffMultiplier) {
+static bool isRetryableErrorCode(int errCode) {
+    return errCode == EAGAIN || errCode == EINTR;
+}
+
+static bool isFatalErrorCode(int errCode) {
+    return errCode == ENOENT || errCode == EPERM || errCode == EACCES;
+}
+
+struct RetryConfig {
+    int maxAttempts;
+    double backoffMultiplier;
+};
+
+static int computeNextDelay(int delayMs, int result, int attempt, const RetryConfig& cfg) {
+    double multiplier = (result == ETIMEDOUT && attempt >= cfg.maxAttempts / 2)
+        ? cfg.backoffMultiplier * 1.5
+        : cfg.backoffMultiplier;
+    int next = static_cast<int>(delayMs * multiplier);
+    return (next > 30000) ? 30000 : next;
+}
+
+static void validateRetryParams(int maxAttempts, int initialDelayMs, double backoffMultiplier) {
     if (maxAttempts < 1) {
         uasserted(ErrorCodes::BadValue, "maxAttempts must be >= 1");
     }
@@ -993,54 +1011,27 @@ static int retryWithBackoff(std::function<int()> fn,
     if (backoffMultiplier < 1.0) {
         uasserted(ErrorCodes::BadValue, "backoffMultiplier must be >= 1.0");
     }
+}
 
+static int retryWithBackoff(std::function<int()> fn,
+                             int maxAttempts,
+                             int initialDelayMs,
+                             double backoffMultiplier) {
+    validateRetryParams(maxAttempts, initialDelayMs, backoffMultiplier);
+    RetryConfig cfg{maxAttempts, backoffMultiplier};
     int delayMs = initialDelayMs;
     int lastResult = -1;
 
     for (int attempt = 0; attempt < maxAttempts; ++attempt) {
         lastResult = fn();
-        if (lastResult == 0) {
-            return 0;
+        if (lastResult == 0 || isFatalErrorCode(lastResult)) {
+            return lastResult;
         }
-        switch (lastResult) {
-            case ENOENT:
-                return lastResult;
-            case EPERM:
-                return lastResult;
-            case EACCES:
-                return lastResult;
-            case EEXIST:
-                if (attempt < maxAttempts - 1) {
-                    break;
-                }
-                return lastResult;
-            case EAGAIN:
-            case EINTR:
-                if (attempt < maxAttempts - 1) {
-                    break;
-                }
-                return lastResult;
-            case ETIMEDOUT:
-                if (attempt >= maxAttempts / 2) {
-                    delayMs = static_cast<int>(delayMs * backoffMultiplier * 1.5);
-                } else {
-                    delayMs = static_cast<int>(delayMs * backoffMultiplier);
-                }
-                if (delayMs > 30000) {
-                    delayMs = 30000;
-                }
-                break;
-            default:
-                if (attempt < maxAttempts - 1) {
-                    delayMs = static_cast<int>(delayMs * backoffMultiplier);
-                    if (delayMs > 30000) {
-                        delayMs = 30000;
-                    }
-                    break;
-                }
-                return lastResult;
+        if (attempt >= maxAttempts - 1) {
+            return lastResult;
         }
-        if (attempt < maxAttempts - 1 && delayMs > 0) {
+        delayMs = computeNextDelay(delayMs, lastResult, attempt, cfg);
+        if (delayMs > 0) {
             sleepmillis(delayMs);
         }
     }
