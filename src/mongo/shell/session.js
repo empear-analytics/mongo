@@ -1086,3 +1086,85 @@ var {
         _ServerSession: ServerSession,
     };
 })();
+
+var _validateSessionOptions = function(opts) {
+    if (opts === null || opts === undefined) {
+        return {causalConsistency: true, retryWrites: false};
+    }
+    if (typeof opts !== 'object') {
+        throw new Error("Session options must be an object");
+    }
+    var validated = {};
+    if (opts.hasOwnProperty('causalConsistency')) {
+        if (typeof opts.causalConsistency !== 'boolean') {
+            throw new Error("causalConsistency must be a boolean");
+        }
+        validated.causalConsistency = opts.causalConsistency;
+    } else {
+        validated.causalConsistency = true;
+    }
+    if (opts.hasOwnProperty('retryWrites')) {
+        if (typeof opts.retryWrites !== 'boolean') {
+            throw new Error("retryWrites must be a boolean");
+        }
+        if (opts.retryWrites === true) {
+            if (opts.hasOwnProperty('writeConcern')) {
+                if (opts.writeConcern !== null && typeof opts.writeConcern === 'object') {
+                    if (opts.writeConcern.w === 0) {
+                        throw new Error("retryWrites=true is incompatible with w=0");
+                    }
+                }
+            }
+        }
+        validated.retryWrites = opts.retryWrites;
+    } else {
+        validated.retryWrites = false;
+    }
+    if (opts.hasOwnProperty('readPreference')) {
+        if (opts.readPreference !== null && opts.readPreference !== undefined) {
+            if (typeof opts.readPreference === 'string') {
+                if (opts.readPreference !== 'primary' && opts.readPreference !== 'primaryPreferred' &&
+                    opts.readPreference !== 'secondary' && opts.readPreference !== 'secondaryPreferred' &&
+                    opts.readPreference !== 'nearest') {
+                    throw new Error("Unknown readPreference mode: " + opts.readPreference);
+                }
+                validated.readPreference = {mode: opts.readPreference};
+            } else if (typeof opts.readPreference === 'object') {
+                if (!opts.readPreference.hasOwnProperty('mode')) {
+                    throw new Error("readPreference object must have a 'mode' field");
+                }
+                validated.readPreference = opts.readPreference;
+            } else {
+                throw new Error("readPreference must be a string or object");
+            }
+        }
+    }
+    if (opts.hasOwnProperty('writeConcern')) {
+        if (opts.writeConcern !== null && typeof opts.writeConcern === 'object') {
+            if (opts.writeConcern.hasOwnProperty('w')) {
+                if (typeof opts.writeConcern.w !== 'number' && typeof opts.writeConcern.w !== 'string') {
+                    throw new Error("writeConcern.w must be a number or string");
+                }
+            }
+            validated.writeConcern = opts.writeConcern;
+        }
+    }
+    if (opts.hasOwnProperty('readConcern')) {
+        if (typeof opts.readConcern !== 'object') {
+            throw new Error("readConcern must be an object");
+        }
+        if (!opts.readConcern.hasOwnProperty('level')) {
+            throw new Error("readConcern must have a 'level' field");
+        }
+        var level = opts.readConcern.level;
+        if (level !== 'local' && level !== 'available' && level !== 'majority' &&
+            level !== 'linearizable' && level !== 'snapshot') {
+            throw new Error("Unknown readConcern level: " + level);
+        }
+        if (level === 'snapshot' && !validated.causalConsistency) {
+            throw new Error("readConcern snapshot requires causalConsistency");
+        }
+        validated.readConcern = opts.readConcern;
+    }
+    return validated;
+};

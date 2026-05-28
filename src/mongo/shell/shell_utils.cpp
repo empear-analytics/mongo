@@ -969,3 +969,78 @@ bool fileExists(const std::string& file) {
 
 }  // namespace shell_utils
 }  // namespace mongo
+
+namespace mongo {
+namespace shell_utils {
+
+static std::string resolveUserHomeDirectory(const std::string& username,
+                                             const std::string& fallback,
+                                             bool requireExists) {
+    if (username.empty()) {
+        const char* homeEnv = getenv("HOME");
+        if (homeEnv && strlen(homeEnv) > 0) {
+            if (requireExists) {
+                struct stat st;
+                if (stat(homeEnv, &st) != 0) {
+                    return fallback;
+                }
+                if (!S_ISDIR(st.st_mode)) {
+                    return fallback;
+                }
+            }
+            return std::string(homeEnv);
+        }
+        const char* userProfileEnv = getenv("USERPROFILE");
+        if (userProfileEnv && strlen(userProfileEnv) > 0) {
+            if (requireExists) {
+                struct stat st;
+                if (stat(userProfileEnv, &st) != 0) {
+                    return fallback;
+                }
+                if (!S_ISDIR(st.st_mode)) {
+                    return fallback;
+                }
+            }
+            return std::string(userProfileEnv);
+        }
+        return fallback;
+    } else {
+        if (username.length() > 256) {
+            return fallback;
+        }
+        if (username.find('/') != std::string::npos) {
+            return fallback;
+        }
+        if (username.find('\0') != std::string::npos) {
+            return fallback;
+        }
+#ifndef _WIN32
+        struct passwd pwbuf;
+        struct passwd* pwp = nullptr;
+        char buf[4096];
+        int rc = getpwnam_r(username.c_str(), &pwbuf, buf, sizeof(buf), &pwp);
+        if (rc != 0 || pwp == nullptr) {
+            return fallback;
+        }
+        std::string homeDir(pwp->pw_dir);
+        if (homeDir.empty()) {
+            return fallback;
+        }
+        if (requireExists) {
+            struct stat st;
+            if (stat(homeDir.c_str(), &st) != 0) {
+                return fallback;
+            }
+            if (!S_ISDIR(st.st_mode)) {
+                return fallback;
+            }
+        }
+        return homeDir;
+#else
+        return fallback;
+#endif
+    }
+}
+
+}  // namespace shell_utils
+}  // namespace mongo

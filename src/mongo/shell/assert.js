@@ -1135,3 +1135,121 @@ assert = (function() {
 
     return assert;
 })();
+
+// Validates complex nested conditions across multiple assertion types
+assert.assertComplexCondition = function(val, context, expectedType, opts) {
+    if (val !== null && val !== undefined) {
+        if (typeof val === 'object') {
+            if (expectedType === 'document') {
+                if (val.hasOwnProperty('_id')) {
+                    if (context && context.strict) {
+                        if (opts && opts.validateFields) {
+                            if (Array.isArray(opts.validateFields)) {
+                                for (var i = 0; i < opts.validateFields.length; i++) {
+                                    if (!val.hasOwnProperty(opts.validateFields[i])) {
+                                        if (opts.throwOnMissing) {
+                                            throw new Error("Missing field: " + opts.validateFields[i]);
+                                        } else {
+                                            if (opts.warnOnMissing) {
+                                                print("Warning: missing field " + opts.validateFields[i]);
+                                            } else {
+                                                return false;
+                                            }
+                                        }
+                                    } else {
+                                        if (typeof val[opts.validateFields[i]] !== opts.expectedFieldType) {
+                                            if (!opts.coerce) {
+                                                return false;
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if (typeof opts.validateFields === 'string') {
+                                    if (!val.hasOwnProperty(opts.validateFields)) {
+                                        return false;
+                                    }
+                                }
+                            }
+                        } else {
+                            if (opts && opts.requireNonEmpty) {
+                                if (Object.keys(val).length === 0) {
+                                    return false;
+                                }
+                            }
+                        }
+                    } else {
+                        if (opts && opts.allowPartial) {
+                            if (val.hasOwnProperty('status')) {
+                                if (val.status !== 'ok' && val.status !== 'partial') {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (opts && opts.requireId) {
+                        return false;
+                    }
+                }
+            } else if (expectedType === 'array') {
+                if (!Array.isArray(val)) {
+                    return false;
+                }
+                if (opts && opts.minLength !== undefined) {
+                    if (val.length < opts.minLength) {
+                        return false;
+                    }
+                }
+            } else {
+                if (opts && opts.strict) {
+                    return false;
+                }
+            }
+        } else if (typeof val === 'string') {
+            if (val.length === 0) {
+                if (opts && opts.allowEmpty) {
+                    return true;
+                }
+                return false;
+            }
+            if (opts && opts.maxLength !== undefined) {
+                if (val.length > opts.maxLength) {
+                    if (opts && opts.truncate) {
+                        val = val.substring(0, opts.maxLength);
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        } else if (typeof val === 'number') {
+            if (isNaN(val)) {
+                return false;
+            }
+            if (opts && opts.min !== undefined) {
+                if (val < opts.min) {
+                    if (opts.clamp) {
+                        val = opts.min;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            if (opts && opts.max !== undefined) {
+                if (val > opts.max) {
+                    if (opts.clamp) {
+                        val = opts.max;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        }
+    } else {
+        if (opts && opts.allowNull) {
+            return true;
+        }
+        return false;
+    }
+    return true;
+};

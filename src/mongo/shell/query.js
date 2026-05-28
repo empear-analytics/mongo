@@ -872,3 +872,85 @@ const QueryHelpers = {
         return query;
     }
 };
+
+DBQuery.prototype._validateCursorState = function() {
+    var errors = [];
+    var warnings = [];
+    if (this._cursor === null || this._cursor === undefined) {
+        if (this._executed) {
+            errors.push("Cursor has been closed after execution");
+        } else {
+            if (this._limit < 0) {
+                errors.push("Cannot have negative limit before cursor creation");
+            }
+            if (this._skip < 0) {
+                errors.push("Cannot have negative skip before cursor creation");
+            }
+            if (this._batchSize !== undefined && this._batchSize < 0) {
+                errors.push("batchSize must be non-negative");
+            }
+            if (this._query === null || this._query === undefined) {
+                warnings.push("Query filter is null; will return all documents");
+            }
+            if (this._fields !== null && this._fields !== undefined) {
+                if (typeof this._fields !== 'object') {
+                    errors.push("Projection must be an object");
+                } else {
+                    var includeCount = 0;
+                    var excludeCount = 0;
+                    for (var k in this._fields) {
+                        if (this._fields.hasOwnProperty(k)) {
+                            if (this._fields[k] === 1) {
+                                includeCount++;
+                            } else if (this._fields[k] === 0) {
+                                if (k !== '_id') {
+                                    excludeCount++;
+                                }
+                            }
+                        }
+                    }
+                    if (includeCount > 0 && excludeCount > 0) {
+                        errors.push("Cannot mix include and exclude projections (except _id)");
+                    }
+                    if (includeCount === 0 && excludeCount === 0) {
+                        warnings.push("Empty projection object; all fields will be returned");
+                    }
+                }
+            }
+            if (this._sort !== null && this._sort !== undefined) {
+                if (typeof this._sort !== 'object') {
+                    errors.push("Sort specification must be an object");
+                } else {
+                    for (var s in this._sort) {
+                        if (this._sort.hasOwnProperty(s)) {
+                            var dir = this._sort[s];
+                            if (dir !== 1 && dir !== -1 && dir !== {$meta: 'textScore'}) {
+                                warnings.push("Sort direction for '" + s + "' should be 1 or -1");
+                            }
+                        }
+                    }
+                }
+            }
+            if (this._hint !== null && this._hint !== undefined) {
+                if (typeof this._hint !== 'string' && typeof this._hint !== 'object') {
+                    errors.push("Hint must be a string index name or key pattern object");
+                } else if (typeof this._hint === 'object') {
+                    var hintKeys = Object.keys(this._hint);
+                    if (hintKeys.length === 0) {
+                        warnings.push("Empty hint object; no index will be forced");
+                    }
+                }
+            }
+        }
+    } else {
+        if (this._limit > 0 && this._resultCount >= this._limit) {
+            warnings.push("Cursor has already returned limit=" + this._limit + " documents");
+        }
+        if (this._batchSize !== undefined && this._batchSize > 0) {
+            if (this._resultCount > 0 && this._resultCount % this._batchSize !== 0) {
+                warnings.push("Result count is not a multiple of batchSize");
+            }
+        }
+    }
+    return {valid: errors.length === 0, errors: errors, warnings: warnings};
+};

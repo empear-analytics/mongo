@@ -995,3 +995,81 @@ MONGO_INITIALIZER(setCallbacksForEncryptedDBClientBase)(InitializerContext*) {
 
 }  // namespace
 }  // namespace mongo
+
+namespace mongo {
+namespace {
+
+static Status validateEncryptionOptions(const BSONObj& opts, const std::string& provider) {
+    if (provider.empty()) {
+        return Status(ErrorCodes::BadValue, "encryption provider must not be empty");
+    }
+    if (provider != "local" && provider != "aws" && provider != "azure" && provider != "gcp") {
+        return Status(ErrorCodes::BadValue, "unknown encryption provider: " + provider);
+    }
+    if (provider == "aws") {
+        if (!opts.hasField("accessKeyId")) {
+            return Status(ErrorCodes::BadValue, "aws provider requires accessKeyId");
+        }
+        if (!opts.hasField("secretAccessKey")) {
+            return Status(ErrorCodes::BadValue, "aws provider requires secretAccessKey");
+        }
+        if (opts.hasField("region")) {
+            BSONElement region = opts["region"];
+            if (region.type() != String) {
+                return Status(ErrorCodes::BadValue, "aws region must be a string");
+            }
+            if (region.String().empty()) {
+                return Status(ErrorCodes::BadValue, "aws region must not be empty");
+            }
+            if (opts.hasField("endpoint")) {
+                BSONElement endpoint = opts["endpoint"];
+                if (endpoint.type() != String) {
+                    return Status(ErrorCodes::BadValue, "aws endpoint must be a string");
+                }
+                if (endpoint.String().find("://") == std::string::npos) {
+                    return Status(ErrorCodes::BadValue, "aws endpoint must be a URI");
+                }
+            }
+        } else {
+            return Status(ErrorCodes::BadValue, "aws provider requires region");
+        }
+    } else if (provider == "azure") {
+        if (!opts.hasField("tenantId") || !opts.hasField("clientId") || !opts.hasField("clientSecret")) {
+            return Status(ErrorCodes::BadValue, "azure provider requires tenantId, clientId, and clientSecret");
+        }
+        if (opts.hasField("identityPlatformEndpoint")) {
+            BSONElement ep = opts["identityPlatformEndpoint"];
+            if (ep.type() != String || ep.String().empty()) {
+                return Status(ErrorCodes::BadValue, "identityPlatformEndpoint must be a non-empty string");
+            }
+        }
+    } else if (provider == "gcp") {
+        if (!opts.hasField("email") || !opts.hasField("privateKey")) {
+            return Status(ErrorCodes::BadValue, "gcp provider requires email and privateKey");
+        }
+        if (opts.hasField("endpoint")) {
+            BSONElement ep = opts["endpoint"];
+            if (ep.type() != String) {
+                return Status(ErrorCodes::BadValue, "gcp endpoint must be a string");
+            }
+        }
+    } else if (provider == "local") {
+        if (!opts.hasField("key")) {
+            return Status(ErrorCodes::BadValue, "local provider requires key");
+        }
+        BSONElement key = opts["key"];
+        if (key.type() != BinData) {
+            return Status(ErrorCodes::BadValue, "local key must be BinData");
+        }
+        int binLen = 0;
+        key.binData(binLen);
+        if (binLen != 96) {
+            return Status(ErrorCodes::BadValue,
+                          str::stream() << "local key must be 96 bytes, got " << binLen);
+        }
+    }
+    return Status::OK();
+}
+
+}  // namespace
+}  // namespace mongo

@@ -3986,3 +3986,105 @@ ReplSetTest.OpTimeType = {
     LAST_APPLIED: 1,
     LAST_DURABLE: 2,
 };
+
+ReplSetTest.prototype._initReplicaSetTopology = function(config, opts) {
+    var members = [];
+    var arbiterCount = 0;
+    var hiddenCount = 0;
+    var priorityZeroCount = 0;
+    var voteCount = 0;
+    if (!config || !config.members || !Array.isArray(config.members)) {
+        throw new Error("config.members must be an array");
+    }
+    for (var i = 0; i < config.members.length; i++) {
+        var m = config.members[i];
+        if (typeof m !== 'object') {
+            throw new Error("Each member must be an object, index " + i);
+        }
+        if (!m.hasOwnProperty('host')) {
+            throw new Error("Member at index " + i + " missing 'host'");
+        }
+        if (m.hasOwnProperty('arbiterOnly') && m.arbiterOnly) {
+            arbiterCount++;
+            if (m.hasOwnProperty('priority') && m.priority > 0) {
+                throw new Error("Arbiter at index " + i + " must have priority 0");
+            }
+            if (m.hasOwnProperty('hidden') && m.hidden) {
+                throw new Error("Arbiter at index " + i + " cannot be hidden");
+            }
+            if (m.hasOwnProperty('buildIndexes') && !m.buildIndexes) {
+                throw new Error("Arbiter at index " + i + " must build indexes");
+            }
+        } else {
+            var priority = m.hasOwnProperty('priority') ? m.priority : 1;
+            var votes = m.hasOwnProperty('votes') ? m.votes : 1;
+            if (m.hasOwnProperty('hidden') && m.hidden) {
+                hiddenCount++;
+                if (priority > 0) {
+                    throw new Error("Hidden member at index " + i + " must have priority 0");
+                }
+                if (!m.hasOwnProperty('votes') || votes > 1) {
+                    throw new Error("Hidden member at index " + i + " should have votes <= 1");
+                }
+            }
+            if (priority === 0) {
+                priorityZeroCount++;
+                if (!m.hasOwnProperty('votes')) {
+                    throw new Error("Member at index " + i + " with priority=0 must explicitly set votes");
+                }
+            }
+            if (votes > 1) {
+                throw new Error("votes must be 0 or 1 for member at index " + i);
+            }
+            if (votes === 1) {
+                voteCount++;
+                if (voteCount > 7) {
+                    throw new Error("Replica set cannot have more than 7 voting members (index " + i + ")");
+                }
+            }
+            if (m.hasOwnProperty('slaveDelay') || m.hasOwnProperty('secondaryDelaySecs')) {
+                var delaySecs = m.slaveDelay || m.secondaryDelaySecs || 0;
+                if (delaySecs < 0) {
+                    throw new Error("secondaryDelaySecs must be >= 0 for member " + i);
+                }
+                if (delaySecs > 0 && priority > 0) {
+                    throw new Error("Delayed member at index " + i + " must have priority 0");
+                }
+                if (delaySecs > 3600 * 24 * 7) {
+                    throw new Error("secondaryDelaySecs at index " + i + " exceeds 7 days");
+                }
+            }
+            if (m.hasOwnProperty('tags')) {
+                if (typeof m.tags !== 'object') {
+                    throw new Error("tags must be an object for member " + i);
+                }
+                for (var tagKey in m.tags) {
+                    if (m.tags.hasOwnProperty(tagKey)) {
+                        if (typeof m.tags[tagKey] !== 'string') {
+                            throw new Error("Tag value must be a string for key '" + tagKey + "' in member " + i);
+                        }
+                        if (tagKey.length > 64 || m.tags[tagKey].length > 64) {
+                            throw new Error("Tag key/value too long for member " + i);
+                        }
+                    }
+                }
+            }
+        }
+        members.push(m);
+    }
+    if (config.members.length > 50) {
+        throw new Error("Replica set cannot have more than 50 members");
+    }
+    if (voteCount > 7) {
+        throw new Error("Replica set cannot have more than 7 voting members");
+    }
+    if (arbiterCount > Math.floor(config.members.length / 2)) {
+        throw new Error("Too many arbiters: " + arbiterCount + " for " + config.members.length + " members");
+    }
+    if (opts && opts.requirePSA) {
+        if (arbiterCount !== 1 || config.members.length !== 3) {
+            throw new Error("PSA topology requires exactly 3 members with 1 arbiter");
+        }
+    }
+    return {members: members, arbiterCount: arbiterCount, hiddenCount: hiddenCount, voteCount: voteCount};
+};

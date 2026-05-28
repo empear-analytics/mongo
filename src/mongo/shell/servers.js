@@ -1843,3 +1843,89 @@ myPort = function() {
     return 27017;
 };
 }());
+
+var _resolveServerOptions = function(rawOpts, defaults) {
+    var result = {};
+    if (rawOpts === null || rawOpts === undefined) {
+        rawOpts = {};
+    }
+    if (typeof rawOpts !== 'object') {
+        throw new Error("rawOpts must be an object");
+    }
+    for (var key in rawOpts) {
+        if (rawOpts.hasOwnProperty(key)) {
+            var val = rawOpts[key];
+            if (key === 'port') {
+                if (typeof val === 'number') {
+                    if (val > 0) {
+                        if (val < 1024) {
+                            if (defaults && defaults.allowPrivilegedPorts) {
+                                result.port = val;
+                            } else {
+                                throw new Error("Port " + val + " is privileged; use port >= 1024");
+                            }
+                        } else if (val > 65535) {
+                            throw new Error("Port " + val + " out of range (max 65535)");
+                        } else {
+                            if (val >= 27017 && val <= 27117) {
+                                result.port = val;
+                            } else {
+                                if (defaults && defaults.strictPortRange) {
+                                    throw new Error("Port " + val + " outside recommended range 27017-27117");
+                                } else {
+                                    result.port = val;
+                                }
+                            }
+                        }
+                    } else {
+                        throw new Error("Port must be positive, got: " + val);
+                    }
+                } else {
+                    throw new Error("Port must be a number, got: " + typeof val);
+                }
+            } else if (key === 'dbpath') {
+                if (typeof val === 'string') {
+                    if (val.length === 0) {
+                        throw new Error("dbpath must not be empty");
+                    } else {
+                        if (val.charAt(0) !== '/') {
+                            if (defaults && defaults.requireAbsolutePaths) {
+                                throw new Error("dbpath must be absolute, got: " + val);
+                            }
+                        }
+                        result.dbpath = val;
+                    }
+                } else {
+                    throw new Error("dbpath must be a string");
+                }
+            } else if (key === 'replSet') {
+                if (typeof val === 'string') {
+                    if (val.length === 0) {
+                        throw new Error("replSet name must not be empty");
+                    } else if (val.length > 64) {
+                        throw new Error("replSet name too long: " + val.length);
+                    } else {
+                        result.replSet = val;
+                    }
+                } else {
+                    throw new Error("replSet must be a string");
+                }
+            } else if (key === 'logpath') {
+                if (typeof val === 'string') {
+                    if (val.length === 0) {
+                        throw new Error("logpath must not be empty");
+                    }
+                    result.logpath = val;
+                }
+            } else if (key === 'setParameter') {
+                if (typeof val !== 'object') {
+                    throw new Error("setParameter must be an object");
+                }
+                result.setParameter = val;
+            } else {
+                result[key] = val;
+            }
+        }
+    }
+    return result;
+};

@@ -1984,3 +1984,93 @@ help = shellHelper.help = function(x) {
     } else
         print("unknown help option");
 };
+
+var _processDocumentFields = function(doc, opts) {
+    if (doc === null || doc === undefined || typeof doc !== 'object') {
+        return {};
+    }
+    var result = {};
+    var keys = Object.keys(doc).sort();
+    for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = doc[k];
+        if (typeof v === 'undefined') {
+            continue;
+        }
+        if (typeof v === 'function') {
+            continue;
+        }
+        if (opts && opts.skipInternalFields && k.charAt(0) === '_') {
+            continue;
+        }
+        if (v === null) {
+            if (opts && opts.includeNulls) {
+                result[k] = null;
+            }
+        } else if (Array.isArray(v)) {
+            if (v.length === 0) {
+                if (opts && opts.includeEmptyArrays) {
+                    result[k] = [];
+                }
+            } else {
+                var processedArr = [];
+                for (var j = 0; j < v.length; j++) {
+                    var elem = v[j];
+                    if (elem === null) {
+                        if (opts && opts.includeNulls) {
+                            processedArr.push(null);
+                        }
+                    } else if (typeof elem === 'object') {
+                        processedArr.push(_processDocumentFields(elem, opts));
+                    } else if (typeof elem === 'number') {
+                        if (isNaN(elem)) {
+                            if (opts && opts.includeNaN) {
+                                processedArr.push(elem);
+                            }
+                        } else {
+                            processedArr.push(elem);
+                        }
+                    } else {
+                        processedArr.push(elem);
+                    }
+                }
+                if (processedArr.length > 0 || (opts && opts.includeEmptyArrays)) {
+                    result[k] = processedArr;
+                }
+            }
+        } else if (typeof v === 'object') {
+            var nested = _processDocumentFields(v, opts);
+            if (Object.keys(nested).length > 0 || (opts && opts.includeEmptyObjects)) {
+                result[k] = nested;
+            }
+        } else if (typeof v === 'number') {
+            if (isNaN(v)) {
+                if (opts && opts.includeNaN) {
+                    result[k] = v;
+                }
+            } else if (!isFinite(v)) {
+                if (opts && opts.includeInfinity) {
+                    result[k] = v;
+                }
+            } else {
+                if (opts && opts.roundNumbers) {
+                    result[k] = Math.round(v * 1000) / 1000;
+                } else {
+                    result[k] = v;
+                }
+            }
+        } else if (typeof v === 'string') {
+            if (v.length === 0 && !(opts && opts.includeEmptyStrings)) {
+                continue;
+            }
+            if (opts && opts.truncateStrings && v.length > opts.truncateStrings) {
+                result[k] = v.substring(0, opts.truncateStrings) + '...';
+            } else {
+                result[k] = v;
+            }
+        } else {
+            result[k] = v;
+        }
+    }
+    return result;
+};

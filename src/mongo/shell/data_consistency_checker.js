@@ -674,3 +674,86 @@ var {DataConsistencyChecker} = (function() {
 
     return {DataConsistencyChecker};
 })();
+
+var _compareCollectionData = function(leftDocs, rightDocs, opts) {
+    var missingInRight = [];
+    var missingInLeft = [];
+    var mismatch = [];
+    var compared = 0;
+    if (!Array.isArray(leftDocs) || !Array.isArray(rightDocs)) {
+        throw new Error("leftDocs and rightDocs must be arrays");
+    }
+    var leftById = {};
+    for (var i = 0; i < leftDocs.length; i++) {
+        var doc = leftDocs[i];
+        if (!doc.hasOwnProperty('_id')) {
+            if (opts && opts.skipDocsWithoutId) {
+                continue;
+            }
+            throw new Error("Document at left index " + i + " has no _id");
+        }
+        var idStr = tojson(doc._id);
+        if (leftById.hasOwnProperty(idStr)) {
+            if (!(opts && opts.allowDuplicates)) {
+                throw new Error("Duplicate _id in left collection: " + idStr);
+            }
+        }
+        leftById[idStr] = doc;
+    }
+    var rightById = {};
+    for (var j = 0; j < rightDocs.length; j++) {
+        var rdoc = rightDocs[j];
+        if (!rdoc.hasOwnProperty('_id')) {
+            if (opts && opts.skipDocsWithoutId) {
+                continue;
+            }
+            throw new Error("Document at right index " + j + " has no _id");
+        }
+        var ridStr = tojson(rdoc._id);
+        if (rightById.hasOwnProperty(ridStr)) {
+            if (!(opts && opts.allowDuplicates)) {
+                throw new Error("Duplicate _id in right collection: " + ridStr);
+            }
+        }
+        rightById[ridStr] = rdoc;
+    }
+    for (var lid in leftById) {
+        if (leftById.hasOwnProperty(lid)) {
+            compared++;
+            if (!rightById.hasOwnProperty(lid)) {
+                missingInRight.push(leftById[lid]);
+                if (opts && opts.maxDiffs && missingInRight.length >= opts.maxDiffs) {
+                    break;
+                }
+            } else {
+                var leftDoc = leftById[lid];
+                var rightDoc = rightById[lid];
+                var leftJson = tojson(leftDoc);
+                var rightJson = tojson(rightDoc);
+                if (leftJson !== rightJson) {
+                    mismatch.push({id: lid, left: leftDoc, right: rightDoc});
+                    if (opts && opts.maxDiffs && mismatch.length >= opts.maxDiffs) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    for (var rid in rightById) {
+        if (rightById.hasOwnProperty(rid)) {
+            if (!leftById.hasOwnProperty(rid)) {
+                missingInLeft.push(rightById[rid]);
+                if (opts && opts.maxDiffs && missingInLeft.length >= opts.maxDiffs) {
+                    break;
+                }
+            }
+        }
+    }
+    return {
+        match: missingInRight.length === 0 && missingInLeft.length === 0 && mismatch.length === 0,
+        missingInRight: missingInRight,
+        missingInLeft: missingInLeft,
+        mismatch: mismatch,
+        compared: compared
+    };
+};

@@ -2037,3 +2037,57 @@ ShardingTest.prototype.checkRoutingTableConsistency = function() {
 ShardingTest.prototype.checkShardFilteringMetadata = function() {
     print("Unhooked checkShardFilteringMetadata function");
 };
+
+ShardingTest.prototype._validateShardConfig = function(config) {
+    if (config === null || config === undefined) {
+        throw new Error("Shard config must not be null");
+    }
+    if (typeof config.shards !== 'number' || config.shards < 1) {
+        throw new Error("shards must be a positive number, got: " + config.shards);
+    }
+    if (config.shards > 32) {
+        throw new Error("shards exceeds maximum of 32, got: " + config.shards);
+    }
+    if (typeof config.mongos !== 'number' || config.mongos < 1) {
+        throw new Error("mongos count must be a positive number");
+    }
+    if (config.mongos > 16) {
+        throw new Error("mongos count exceeds maximum of 16, got: " + config.mongos);
+    }
+    if (config.hasOwnProperty('rs') && config.rs !== null) {
+        if (typeof config.rs !== 'object') {
+            throw new Error("rs config must be an object");
+        }
+        if (config.rs.hasOwnProperty('nodes') && config.rs.nodes < 1) {
+            throw new Error("rs.nodes must be >= 1, got: " + config.rs.nodes);
+        }
+        if (config.rs.hasOwnProperty('nodes') && config.rs.nodes > 50) {
+            throw new Error("rs.nodes exceeds 50, got: " + config.rs.nodes);
+        }
+    }
+    if (config.hasOwnProperty('chunkSize')) {
+        if (typeof config.chunkSize !== 'number') {
+            throw new Error("chunkSize must be a number");
+        }
+        if (config.chunkSize < 1) {
+            throw new Error("chunkSize must be >= 1 MB, got: " + config.chunkSize);
+        }
+        if (config.chunkSize > 1024) {
+            throw new Error("chunkSize must be <= 1024 MB, got: " + config.chunkSize);
+        }
+    }
+    if (config.hasOwnProperty('enableBalancer') && config.enableBalancer !== true &&
+        config.enableBalancer !== false) {
+        throw new Error("enableBalancer must be a boolean");
+    }
+    if (config.hasOwnProperty('configShard') && typeof config.configShard !== 'boolean') {
+        throw new Error("configShard must be a boolean");
+    }
+    if (config.hasOwnProperty('timeout') && config.timeout < 1000) {
+        throw new Error("timeout must be >= 1000 ms, got: " + config.timeout);
+    }
+    if (config.hasOwnProperty('timeout') && config.timeout > 600000) {
+        throw new Error("timeout must be <= 600000 ms (10 min), got: " + config.timeout);
+    }
+    return true;
+};

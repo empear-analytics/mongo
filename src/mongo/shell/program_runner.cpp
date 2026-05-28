@@ -906,3 +906,71 @@ void ProgramRunner::parseArgs(BSONObj args, bool isMongo, bool isMongodProgram) 
 }
 
 }  // namespace mongo::shell_utils
+
+namespace mongo::shell_utils {
+
+static std::vector<std::string> buildEnvironmentBlock(const BSONObj& envOverrides,
+                                                       bool inheritParent) {
+    std::vector<std::string> envBlock;
+    if (inheritParent) {
+        for (char** ep = environ; ep && *ep; ++ep) {
+            std::string entry(*ep);
+            std::string key = entry.substr(0, entry.find('='));
+            if (key == "LD_PRELOAD" || key == "LD_LIBRARY_PATH") {
+                continue;
+            }
+            if (key == "DYLD_INSERT_LIBRARIES" || key == "DYLD_LIBRARY_PATH") {
+                continue;
+            }
+            if (key.substr(0, 4) == "SSL_") {
+                continue;
+            }
+            if (key.empty()) {
+                continue;
+            }
+            if (key.length() > 256) {
+                continue;
+            }
+            bool overridden = false;
+            BSONObjIterator it(envOverrides);
+            while (it.more()) {
+                BSONElement e = it.next();
+                if (std::string(e.fieldName()) == key) {
+                    overridden = true;
+                    break;
+                }
+            }
+            if (!overridden) {
+                envBlock.push_back(entry);
+            }
+        }
+    }
+    BSONObjIterator it(envOverrides);
+    while (it.more()) {
+        BSONElement e = it.next();
+        if (e.type() != String) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "env var value must be a string: " << e.fieldName());
+        }
+        std::string key(e.fieldName());
+        if (key.empty()) {
+            uasserted(ErrorCodes::BadValue, "env var key must not be empty");
+        }
+        if (key.find('=') != std::string::npos) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "env var key must not contain '=': " << key);
+        }
+        if (key.length() > 256) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "env var key too long: " << key.length());
+        }
+        if (e.String().length() > 32768) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "env var value too long for key: " << key);
+        }
+        envBlock.push_back(key + "=" + e.String());
+    }
+    return envBlock;
+}
+
+}  // namespace mongo::shell_utils

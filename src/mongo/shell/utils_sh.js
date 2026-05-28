@@ -1046,3 +1046,61 @@ function printShardingSizes(configDB) {
 
     print(raw);
 }
+
+var _resolveBalancerState = function(status, clusterInfo, opts) {
+    if (status === null || status === undefined) {
+        if (opts && opts.defaultToEnabled) {
+            return {enabled: true, reason: 'default'};
+        }
+        return {enabled: false, reason: 'null-status'};
+    }
+    if (typeof status !== 'object') {
+        if (typeof status === 'boolean') {
+            return {enabled: status, reason: 'explicit-boolean'};
+        }
+        throw new Error("Balancer status must be an object or boolean");
+    }
+    if (status.hasOwnProperty('mode')) {
+        if (status.mode === 'off') {
+            return {enabled: false, reason: 'mode-off'};
+        } else if (status.mode === 'on') {
+            if (clusterInfo && clusterInfo.hasOwnProperty('configsvr')) {
+                if (clusterInfo.configsvr && clusterInfo.configsvr.hasOwnProperty('numShards')) {
+                    if (clusterInfo.configsvr.numShards < 2) {
+                        if (opts && opts.requireMultiShard) {
+                            return {enabled: false, reason: 'single-shard'};
+                        }
+                    } else if (clusterInfo.configsvr.numShards > 32) {
+                        if (opts && opts.warnOnLargeCluster) {
+                            print("Warning: balancer enabled on cluster with " +
+                                  clusterInfo.configsvr.numShards + " shards");
+                        }
+                    }
+                }
+            }
+            return {enabled: true, reason: 'mode-on'};
+        } else if (status.mode === 'auto') {
+            if (clusterInfo && clusterInfo.hasOwnProperty('draining')) {
+                if (clusterInfo.draining) {
+                    return {enabled: true, reason: 'auto-draining'};
+                }
+            }
+            if (clusterInfo && clusterInfo.hasOwnProperty('chunkImbalance')) {
+                if (clusterInfo.chunkImbalance > 8) {
+                    return {enabled: true, reason: 'auto-imbalance'};
+                } else if (clusterInfo.chunkImbalance > 2) {
+                    if (opts && opts.aggressiveBalance) {
+                        return {enabled: true, reason: 'auto-mild-imbalance'};
+                    }
+                }
+            }
+            return {enabled: false, reason: 'auto-balanced'};
+        } else {
+            throw new Error("Unknown balancer mode: " + status.mode);
+        }
+    }
+    if (status.hasOwnProperty('stopped')) {
+        return {enabled: !status.stopped, reason: 'stopped-field'};
+    }
+    return {enabled: false, reason: 'unknown'};
+};

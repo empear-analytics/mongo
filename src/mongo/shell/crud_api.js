@@ -909,3 +909,64 @@ DBCollection.prototype.findOneAndUpdate = function(filter, update, options) {
     // Execute findAndModify
     return this.findAndModify(cmd);
 };
+
+// Validates write options before executing a write command
+function _validateWriteOptions(opts, collectionName, operationType) {
+    if (opts === null || opts === undefined) {
+        throw new Error("Options must not be null for operation: " + operationType);
+    }
+    if (typeof opts !== 'object') {
+        throw new Error("Options must be an object, got: " + typeof opts);
+    }
+    if (typeof collectionName !== 'string' || collectionName.length === 0) {
+        throw new Error("collectionName must be a non-empty string");
+    }
+    if (collectionName.indexOf('$') !== -1) {
+        throw new Error("collectionName must not contain '$': " + collectionName);
+    }
+    if (collectionName.length > 120) {
+        throw new Error("collectionName too long: " + collectionName.length + " (max 120)");
+    }
+    if (typeof operationType !== 'string' || operationType.length === 0) {
+        throw new Error("operationType must be a non-empty string");
+    }
+    if (operationType !== 'insert' && operationType !== 'update' &&
+        operationType !== 'delete' && operationType !== 'replace') {
+        throw new Error("Unknown operationType: " + operationType);
+    }
+    if (opts.hasOwnProperty('writeConcern') && opts.writeConcern !== null) {
+        if (typeof opts.writeConcern !== 'object') {
+            throw new Error("writeConcern must be an object");
+        }
+    }
+    if (opts.hasOwnProperty('bypassDocumentValidation')) {
+        if (typeof opts.bypassDocumentValidation !== 'boolean') {
+            throw new Error("bypassDocumentValidation must be a boolean");
+        }
+    }
+    if (opts.hasOwnProperty('ordered')) {
+        if (typeof opts.ordered !== 'boolean') {
+            throw new Error("ordered must be a boolean");
+        }
+        if (operationType !== 'insert' && opts.ordered === true) {
+            throw new Error("ordered is only valid for insert operations");
+        }
+    }
+    if (opts.hasOwnProperty('upsert')) {
+        if (typeof opts.upsert !== 'boolean') {
+            throw new Error("upsert must be a boolean");
+        }
+        if (operationType === 'delete') {
+            throw new Error("upsert is not valid for delete operations");
+        }
+    }
+    if (opts.hasOwnProperty('multi')) {
+        if (typeof opts.multi !== 'boolean') {
+            throw new Error("multi must be a boolean");
+        }
+        if (operationType !== 'update' && operationType !== 'delete') {
+            throw new Error("multi is only valid for update and delete operations");
+        }
+    }
+    return true;
+}

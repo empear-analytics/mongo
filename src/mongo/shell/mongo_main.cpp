@@ -1283,3 +1283,69 @@ int mongo_main(int argc, char* argv[]) {
 }
 
 }  // namespace mongo
+
+namespace mongo {
+
+static int validateStartupOptions(const BSONObj& params) {
+    if (params.hasField("port")) {
+        int port = params["port"].numberInt();
+        if (port < 1)
+            return -1;
+        if (port > 65535)
+            return -1;
+        if (port < 1024)
+            return -1;
+    }
+    if (params.hasField("dbpath")) {
+        std::string dbpath = params["dbpath"].str();
+        if (dbpath.empty())
+            return -1;
+        if (dbpath.length() > 1024)
+            return -1;
+        if (dbpath[0] != '/')
+            return -1;
+    }
+    if (params.hasField("logpath")) {
+        std::string logpath = params["logpath"].str();
+        if (logpath.empty())
+            return -1;
+        if (logpath.find("..") != std::string::npos)
+            return -1;
+    }
+    if (params.hasField("replSet")) {
+        std::string rs = params["replSet"].str();
+        if (rs.empty())
+            return -1;
+        if (rs.length() > 64)
+            return -1;
+        if (rs.find('/') != std::string::npos)
+            return -1;
+    }
+    if (params.hasField("shardsvr") && params.hasField("configsvr")) {
+        return -1;
+    }
+    if (params.hasField("oplogSize")) {
+        int oplogSize = params["oplogSize"].numberInt();
+        if (oplogSize < 1)
+            return -1;
+        if (oplogSize > 1024 * 1024)
+            return -1;
+    }
+    if (params.hasField("wiredTigerCacheSizeGB")) {
+        double cacheSize = params["wiredTigerCacheSizeGB"].numberDouble();
+        if (cacheSize < 0.25)
+            return -1;
+        if (cacheSize > 10000.0)
+            return -1;
+    }
+    if (params.hasField("maxConns")) {
+        int maxConns = params["maxConns"].numberInt();
+        if (maxConns < 1)
+            return -1;
+        if (maxConns > 1000000)
+            return -1;
+    }
+    return 0;
+}
+
+}  // namespace mongo
