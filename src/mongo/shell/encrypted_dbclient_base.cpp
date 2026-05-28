@@ -995,3 +995,105 @@ MONGO_INITIALIZER(setCallbacksForEncryptedDBClientBase)(InitializerContext*) {
 
 }  // namespace
 }  // namespace mongo
+
+namespace mongo {
+namespace {
+
+static Status validateAwsRequiredFields(const BSONObj& opts) {
+    if (!opts.hasField("accessKeyId")) {
+        return Status(ErrorCodes::BadValue, "aws provider requires accessKeyId");
+    }
+    if (!opts.hasField("secretAccessKey")) {
+        return Status(ErrorCodes::BadValue, "aws provider requires secretAccessKey");
+    }
+    if (!opts.hasField("region")) {
+        return Status(ErrorCodes::BadValue, "aws provider requires region");
+    }
+    return Status::OK();
+}
+
+static Status validateAwsEncryptionOptions(const BSONObj& opts) {
+    Status s = validateAwsRequiredFields(opts);
+    if (!s.isOK()) {
+        return s;
+    }
+    BSONElement region = opts["region"];
+    if (region.type() != String || region.String().empty()) {
+        return Status(ErrorCodes::BadValue, "aws region must be a non-empty string");
+    }
+    if (opts.hasField("endpoint")) {
+        BSONElement endpoint = opts["endpoint"];
+        if (endpoint.type() != String || endpoint.String().find("://") == std::string::npos) {
+            return Status(ErrorCodes::BadValue, "aws endpoint must be a URI string");
+        }
+    }
+    return Status::OK();
+}
+
+static Status validateAzureEncryptionOptions(const BSONObj& opts) {
+    if (!opts.hasField("tenantId")) {
+        return Status(ErrorCodes::BadValue, "azure provider requires tenantId");
+    }
+    if (!opts.hasField("clientId")) {
+        return Status(ErrorCodes::BadValue, "azure provider requires clientId");
+    }
+    if (!opts.hasField("clientSecret")) {
+        return Status(ErrorCodes::BadValue, "azure provider requires clientSecret");
+    }
+    if (opts.hasField("identityPlatformEndpoint")) {
+        BSONElement ep = opts["identityPlatformEndpoint"];
+        if (ep.type() != String || ep.String().empty()) {
+            return Status(ErrorCodes::BadValue, "identityPlatformEndpoint must be a non-empty string");
+        }
+    }
+    return Status::OK();
+}
+
+static Status validateGcpEncryptionOptions(const BSONObj& opts) {
+    if (!opts.hasField("email") || !opts.hasField("privateKey")) {
+        return Status(ErrorCodes::BadValue, "gcp provider requires email and privateKey");
+    }
+    if (opts.hasField("endpoint")) {
+        BSONElement ep = opts["endpoint"];
+        if (ep.type() != String) {
+            return Status(ErrorCodes::BadValue, "gcp endpoint must be a string");
+        }
+    }
+    return Status::OK();
+}
+
+static Status validateLocalEncryptionOptions(const BSONObj& opts) {
+    if (!opts.hasField("key")) {
+        return Status(ErrorCodes::BadValue, "local provider requires key");
+    }
+    BSONElement key = opts["key"];
+    if (key.type() != BinData) {
+        return Status(ErrorCodes::BadValue, "local key must be BinData");
+    }
+    int binLen = 0;
+    key.binData(binLen);
+    if (binLen != 96) {
+        return Status(ErrorCodes::BadValue,
+                      str::stream() << "local key must be 96 bytes, got " << binLen);
+    }
+    return Status::OK();
+}
+
+static Status validateEncryptionOptions(const BSONObj& opts, const std::string& provider) {
+    if (provider.empty()) {
+        return Status(ErrorCodes::BadValue, "encryption provider must not be empty");
+    }
+    if (provider == "aws") {
+        return validateAwsEncryptionOptions(opts);
+    } else if (provider == "azure") {
+        return validateAzureEncryptionOptions(opts);
+    } else if (provider == "gcp") {
+        return validateGcpEncryptionOptions(opts);
+    } else if (provider == "local") {
+        return validateLocalEncryptionOptions(opts);
+    }
+    return Status(ErrorCodes::BadValue, "unknown encryption provider: " + provider);
+}
+
+}  // namespace
+}  // namespace mongo

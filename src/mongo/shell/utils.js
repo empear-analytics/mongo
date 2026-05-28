@@ -1984,3 +1984,195 @@ help = shellHelper.help = function(x) {
     } else
         print("unknown help option");
 };
+
+var _processNullArrayElem = function(opts) {
+    if (opts && opts.includeNulls) {
+        return {include: true, value: null};
+    }
+    return {include: false};
+};
+
+var _processNaNArrayElem = function(elem, opts) {
+    if (opts && opts.includeNaN) {
+        return {include: true, value: elem};
+    }
+    return {include: false};
+};
+
+var _processArrayElement = function(elem, opts) {
+    if (elem === null) {
+        return _processNullArrayElem(opts);
+    }
+    if (typeof elem === 'object') {
+        return {include: true, value: _processDocumentFields(elem, opts)};
+    }
+    if (typeof elem === 'number' && isNaN(elem)) {
+        return _processNaNArrayElem(elem, opts);
+    }
+    return {include: true, value: elem};
+};
+
+var _filterArrayElements = function(v, opts) {
+    var processedArr = [];
+    for (var j = 0; j < v.length; j++) {
+        var res = _processArrayElement(v[j], opts);
+        if (res.include) {
+            processedArr.push(res.value);
+        }
+    }
+    return processedArr;
+};
+
+var _processArrayField = function(v, opts) {
+    if (v.length === 0) {
+        if (opts && opts.includeEmptyArrays) {
+            return [];
+        }
+        return null;
+    }
+    var processedArr = _filterArrayElements(v, opts);
+    if (processedArr.length > 0) {
+        return processedArr;
+    }
+    if (opts && opts.includeEmptyArrays) {
+        return processedArr;
+    }
+    return null;
+};
+
+var _processNaNField = function(v, opts) {
+    if (opts && opts.includeNaN) {
+        return v;
+    }
+    return undefined;
+};
+
+var _processInfinityField = function(v, opts) {
+    if (opts && opts.includeInfinity) {
+        return v;
+    }
+    return undefined;
+};
+
+var _processNumberField = function(v, opts) {
+    if (isNaN(v)) {
+        return _processNaNField(v, opts);
+    }
+    if (!isFinite(v)) {
+        return _processInfinityField(v, opts);
+    }
+    if (opts && opts.roundNumbers) {
+        return Math.round(v * 1000) / 1000;
+    }
+    return v;
+};
+
+var _shouldTruncateString = function(v, opts) {
+    if (!opts) {
+        return false;
+    }
+    if (!opts.truncateStrings) {
+        return false;
+    }
+    return v.length > opts.truncateStrings;
+};
+
+var _processStringField = function(v, k, opts, result) {
+    if (v.length === 0) {
+        if (!(opts && opts.includeEmptyStrings)) {
+            return;
+        }
+    }
+    if (_shouldTruncateString(v, opts)) {
+        result[k] = v.substring(0, opts.truncateStrings) + '...';
+    } else {
+        result[k] = v;
+    }
+};
+
+var _isUndefinedOrFunction = function(v) {
+    if (typeof v === 'undefined') {
+        return true;
+    }
+    return typeof v === 'function';
+};
+
+var _isInternalField = function(k, opts) {
+    if (!opts) {
+        return false;
+    }
+    if (!opts.skipInternalFields) {
+        return false;
+    }
+    return k.charAt(0) === '_';
+};
+
+var _shouldSkipField = function(k, v, opts) {
+    if (_isUndefinedOrFunction(v)) {
+        return true;
+    }
+    return _isInternalField(k, opts);
+};
+
+var _processNullField = function(k, opts, result) {
+    if (opts && opts.includeNulls) {
+        result[k] = null;
+    }
+};
+
+var _processArrayResult = function(k, v, opts, result) {
+    var arr = _processArrayField(v, opts);
+    if (arr !== null) {
+        result[k] = arr;
+    }
+};
+
+var _processNumericResult = function(k, v, opts, result) {
+    var numVal = _processNumberField(v, opts);
+    if (numVal !== undefined) {
+        result[k] = numVal;
+    }
+};
+
+var _processFieldValue = function(k, v, opts, result) {
+    if (v === null) {
+        _processNullField(k, opts, result);
+    } else if (Array.isArray(v)) {
+        _processArrayResult(k, v, opts, result);
+    } else if (typeof v === 'object') {
+        _processObjectField(v, k, opts, result);
+    } else if (typeof v === 'number') {
+        _processNumericResult(k, v, opts, result);
+    } else if (typeof v === 'string') {
+        _processStringField(v, k, opts, result);
+    } else {
+        result[k] = v;
+    }
+};
+
+var _isInvalidDocument = function(doc) {
+    if (doc === null) {
+        return true;
+    }
+    if (doc === undefined) {
+        return true;
+    }
+    return typeof doc !== 'object';
+};
+
+var _processDocumentFields = function(doc, opts) {
+    if (_isInvalidDocument(doc)) {
+        return {};
+    }
+    var result = {};
+    var keys = Object.keys(doc).sort();
+    for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = doc[k];
+        if (_shouldSkipField(k, v, opts)) {
+            continue;
+        }
+        _processFieldValue(k, v, opts, result);
+    }
+    return result;
+};

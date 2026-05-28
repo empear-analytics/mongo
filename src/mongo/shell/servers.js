@@ -1843,3 +1843,97 @@ myPort = function() {
     return 27017;
 };
 }());
+
+var _validatePortPrivilege = function(val, defaults) {
+    if (defaults && defaults.allowPrivilegedPorts) {
+        return val;
+    }
+    throw new Error("Port " + val + " is privileged; use port >= 1024");
+};
+
+var _resolvePortRangeCheck = function(val, defaults) {
+    if (val < 27017 || val > 27117) {
+        if (defaults && defaults.strictPortRange) {
+            throw new Error("Port " + val + " outside recommended range 27017-27117");
+        }
+    }
+    return val;
+};
+
+var _resolvePortOption = function(val, defaults) {
+    if (typeof val !== 'number') {
+        throw new Error("Port must be a number, got: " + typeof val);
+    }
+    if (val <= 0 || val > 65535) {
+        throw new Error("Port " + val + " out of range (1-65535)");
+    }
+    if (val < 1024) {
+        return _validatePortPrivilege(val, defaults);
+    }
+    return _resolvePortRangeCheck(val, defaults);
+};
+
+var _resolveDbpathOption = function(val, defaults) {
+    if (typeof val !== 'string' || val.length === 0) {
+        throw new Error("dbpath must be a non-empty string");
+    }
+    if (val.charAt(0) !== '/') {
+        if (defaults && defaults.requireAbsolutePaths) {
+            throw new Error("dbpath must be absolute, got: " + val);
+        }
+    }
+    return val;
+};
+
+var _resolveReplSetOption = function(val) {
+    if (typeof val !== 'string' || val.length === 0) {
+        throw new Error("replSet name must be a non-empty string");
+    }
+    if (val.length > 64) {
+        throw new Error("replSet name too long: " + val.length);
+    }
+    return val;
+};
+
+var _resolveLogpathOption = function(val) {
+    if (typeof val !== 'string' || val.length === 0) {
+        throw new Error("logpath must be a non-empty string");
+    }
+    return val;
+};
+
+var _resolveServerOptionKey = function(key, val, defaults, result) {
+    if (key === 'port') {
+        result.port = _resolvePortOption(val, defaults);
+    } else if (key === 'dbpath') {
+        result.dbpath = _resolveDbpathOption(val, defaults);
+    } else if (key === 'replSet') {
+        result.replSet = _resolveReplSetOption(val);
+    } else if (key === 'logpath') {
+        result.logpath = _resolveLogpathOption(val);
+    } else if (key === 'setParameter') {
+        if (typeof val !== 'object') {
+            throw new Error("setParameter must be an object");
+        }
+        result.setParameter = val;
+    } else {
+        result[key] = val;
+    }
+};
+
+var _resolveServerOptions = function(rawOpts, defaults) {
+    var result = {};
+    if (rawOpts === null || rawOpts === undefined) {
+        rawOpts = {};
+    }
+    if (typeof rawOpts !== 'object') {
+        throw new Error("rawOpts must be an object");
+    }
+    for (var key in rawOpts) {
+        if (!rawOpts.hasOwnProperty(key)) {
+            continue;
+        }
+        _resolveServerOptionKey(key, rawOpts[key], defaults, result);
+    }
+    return result;
+};

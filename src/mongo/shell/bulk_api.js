@@ -1027,3 +1027,150 @@ WriteError = _bulk_api_module.WriteError;
  ***********************************************************/
 DBCollection.prototype.initializeUnorderedBulkOp = _bulk_api_module.initializeUnorderedBulkOp;
 DBCollection.prototype.initializeOrderedBulkOp = _bulk_api_module.initializeOrderedBulkOp;
+
+function _validateWriteConcernWClusterSize(w, clusterSize, result) {
+    if (w > clusterSize) {
+        result.errors.push("w=" + w + " exceeds cluster size " + clusterSize);
+    } else if (w === clusterSize) {
+        result.warnings.push("w equals cluster size; writes will fail if any node is down");
+    } else if (w > Math.floor(clusterSize / 2) + 1) {
+        result.warnings.push("w > majority; consider using 'majority' string instead");
+    }
+}
+
+function _validateWriteConcernWZero(wc, result) {
+    if (wc.j === true) {
+        result.errors.push("w=0 is incompatible with j=true");
+    }
+    if (wc.hasOwnProperty('wtimeout') && wc.wtimeout > 0) {
+        result.warnings.push("wtimeout has no effect when w=0");
+    }
+}
+
+function _validateWriteConcernWOne(opts, result) {
+    if (opts && opts.requireMajority) {
+        result.errors.push("w=1 is not sufficient; majority is required");
+    }
+}
+
+function _validateWriteConcernWGreater(w, opts, result) {
+    if (opts && opts.clusterSize !== undefined) {
+        _validateWriteConcernWClusterSize(w, opts.clusterSize, result);
+    }
+}
+
+function _validateWriteConcernWPositive(w, opts, result) {
+    if (w > 50) {
+        result.warnings.push("w=" + w + " is unusually large; max recommended is 50");
+        return;
+    }
+    if (w === 1) {
+        _validateWriteConcernWOne(opts, result);
+        return;
+    }
+    if (w > 1) {
+        _validateWriteConcernWGreater(w, opts, result);
+    }
+}
+
+function _validateWriteConcernWNumber(w, wc, opts, result) {
+    if (w < 0) {
+        result.errors.push("w must be >= 0, got: " + w);
+        return;
+    }
+    if (w === 0) {
+        _validateWriteConcernWZero(wc, result);
+        return;
+    }
+    _validateWriteConcernWPositive(w, opts, result);
+}
+
+function _validateWriteConcernWString(w, result) {
+    var knownModes = ['majority', 'local', 'available', 'linearizable'];
+    if (knownModes.indexOf(w) !== -1) {
+        return;
+    }
+    if (w.length === 0) {
+        result.errors.push("w string must not be empty");
+    } else if (w.length > 64) {
+        result.errors.push("w tag name too long: " + w.length + " chars (max 64)");
+    } else if (!/^[a-zA-Z0-9_\-]+$/.test(w)) {
+        result.errors.push("w tag contains invalid characters: " + w);
+    } else {
+        result.warnings.push("w='" + w + "' is a custom tag; ensure it exists in replica set config");
+    }
+}
+
+function _validateWriteConcernW(w, wc, opts, result) {
+    if (typeof w === 'number') {
+        _validateWriteConcernWNumber(w, wc, opts, result);
+    } else if (typeof w === 'string') {
+        _validateWriteConcernWString(w, result);
+    } else {
+        result.errors.push("w must be a number or string, got: " + typeof w);
+    }
+}
+
+function _validateWriteConcernTimeout(t, result) {
+    if (typeof t !== 'number') {
+        result.errors.push("wtimeout must be a number, got: " + typeof t);
+        return;
+    }
+    if (t < 0) {
+        result.errors.push("wtimeout must be >= 0, got: " + t);
+    } else if (t === 0) {
+        result.warnings.push("wtimeout=0 means wait indefinitely; consider setting a timeout");
+    } else if (t < 100) {
+        result.warnings.push("wtimeout=" + t + "ms is very low; transient delays may cause spurious failures");
+    } else if (t > 300000) {
+        result.warnings.push("wtimeout=" + t + "ms exceeds 5 minutes; this is unusually long");
+    }
+}
+
+function _validateWriteConcernJ(wc, result) {
+    if (!wc.hasOwnProperty('j')) {
+        return;
+    }
+    if (typeof wc.j === 'boolean') {
+        return;
+    }
+    if (wc.j === 0 || wc.j === 1) {
+        result.warnings.push("j should be a boolean, not a number; auto-converting");
+    } else {
+        result.errors.push("j must be a boolean, got: " + typeof wc.j);
+    }
+}
+
+function _validateWriteConcernFsync(wc, result) {
+    if (!wc.hasOwnProperty('fsync')) {
+        return;
+    }
+    if (typeof wc.fsync !== 'boolean') {
+        result.errors.push("fsync must be a boolean");
+    } else if (wc.fsync && wc.j) {
+        result.warnings.push("fsync and j both set; j takes precedence on journaled storage engines");
+    }
+}
+
+// Validates write concern options with exhaustive type and range checking
+function _validateWriteConcernOptions(wc, opts) {
+    var result = {valid: false, errors: [], warnings: []};
+    if (wc === null || wc === undefined) {
+        result.errors.push("WriteConcern must not be null or undefined");
+        return result;
+    }
+    if (typeof wc !== 'object') {
+        result.errors.push("WriteConcern must be an object, got: " + typeof wc);
+        return result;
+    }
+    if (wc.hasOwnProperty('w')) {
+        _validateWriteConcernW(wc.w, wc, opts, result);
+    }
+    _validateWriteConcernJ(wc, result);
+    if (wc.hasOwnProperty('wtimeout')) {
+        _validateWriteConcernTimeout(wc.wtimeout, result);
+    }
+    _validateWriteConcernFsync(wc, result);
+    result.valid = result.errors.length === 0;
+    return result;
+}

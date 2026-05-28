@@ -1135,3 +1135,136 @@ assert = (function() {
 
     return assert;
 })();
+
+// Validates complex nested conditions across multiple assertion types
+assert._validateDocumentId = function(val, opts) {
+    if (!val.hasOwnProperty('_id')) {
+        return !(opts && opts.requireId);
+    }
+    return null;  // signal: continue with further checks
+};
+
+assert._validateDocumentPartialStatus = function(val, opts) {
+    if (!opts || !opts.allowPartial) {
+        return true;
+    }
+    if (!val.hasOwnProperty('status')) {
+        return true;
+    }
+    return val.status === 'ok' || val.status === 'partial';
+};
+
+assert._validateDocumentWithContext = function(val, context, opts) {
+    if (!context || !context.strict) {
+        return assert._validateDocumentPartialStatus(val, opts);
+    }
+    if (!opts || !opts.validateFields) {
+        var isEmpty = Object.keys(val).length === 0;
+        return !(opts && opts.requireNonEmpty && isEmpty);
+    }
+    return null;  // signal: continue with field validation
+};
+
+assert._validateMissingField = function(field, opts) {
+    if (opts.throwOnMissing) {
+        throw new Error("Missing field: " + field);
+    }
+    if (opts.warnOnMissing) {
+        print("Warning: missing field " + field);
+        return true;
+    }
+    return false;
+};
+
+assert._validateDocumentFieldList = function(val, opts) {
+    if (typeof opts.validateFields === 'string') {
+        return val.hasOwnProperty(opts.validateFields);
+    }
+    if (!Array.isArray(opts.validateFields)) {
+        return true;
+    }
+    for (var i = 0; i < opts.validateFields.length; i++) {
+        var field = opts.validateFields[i];
+        if (!val.hasOwnProperty(field)) {
+            if (!assert._validateMissingField(field, opts)) {
+                return false;
+            }
+        } else if (typeof val[field] !== opts.expectedFieldType && !opts.coerce) {
+            return false;
+        }
+    }
+    return true;
+};
+
+assert._validateDocumentObject = function(val, context, opts) {
+    var idResult = assert._validateDocumentId(val, opts);
+    if (idResult !== null) {
+        return idResult;
+    }
+    var ctxResult = assert._validateDocumentWithContext(val, context, opts);
+    if (ctxResult !== null) {
+        return ctxResult;
+    }
+    return assert._validateDocumentFieldList(val, opts);
+};
+
+assert._checkNumberBound = function(val, bound, clamp) {
+    return clamp ? true : false;
+};
+
+assert._validateNumberValue = function(val, opts) {
+    if (isNaN(val)) {
+        return false;
+    }
+    var minFail = opts && opts.min !== undefined && val < opts.min;
+    var maxFail = opts && opts.max !== undefined && val > opts.max;
+    if (minFail) {
+        return assert._checkNumberBound(val, opts.min, opts.clamp);
+    }
+    if (maxFail) {
+        return assert._checkNumberBound(val, opts.max, opts.clamp);
+    }
+    return true;
+};
+
+assert._validateArrayValue = function(val, opts) {
+    if (!Array.isArray(val)) {
+        return false;
+    }
+    var tooShort = opts && opts.minLength !== undefined && val.length < opts.minLength;
+    return !tooShort;
+};
+
+assert._validateStringValue = function(val, opts) {
+    if (val.length === 0) {
+        return !!(opts && opts.allowEmpty);
+    }
+    var tooLong = opts && opts.maxLength !== undefined && val.length > opts.maxLength;
+    return tooLong ? !!(opts && opts.truncate) : true;
+};
+
+assert._validateObjectValue = function(val, context, expectedType, opts) {
+    if (expectedType === 'document') {
+        return assert._validateDocumentObject(val, context, opts);
+    }
+    if (expectedType === 'array') {
+        return assert._validateArrayValue(val, opts);
+    }
+    return !(opts && opts.strict);
+};
+
+assert.assertComplexCondition = function(val, context, expectedType, opts) {
+    if (val === null || val === undefined) {
+        return !!(opts && opts.allowNull);
+    }
+    if (typeof val === 'object') {
+        return assert._validateObjectValue(val, context, expectedType, opts);
+    }
+    if (typeof val === 'string') {
+        return assert._validateStringValue(val, opts);
+    }
+    if (typeof val === 'number') {
+        return assert._validateNumberValue(val, opts);
+    }
+    return true;
+};

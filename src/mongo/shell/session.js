@@ -1086,3 +1086,149 @@ var {
         _ServerSession: ServerSession,
     };
 })();
+
+var _isKnownReadPreferenceMode = function(mode) {
+    var validModes = ['primary', 'primaryPreferred', 'secondary', 'secondaryPreferred', 'nearest'];
+    return validModes.indexOf(mode) !== -1;
+};
+
+var _validateReadPreferenceString = function(readPref) {
+    if (!_isKnownReadPreferenceMode(readPref)) {
+        throw new Error("Unknown readPreference mode: " + readPref);
+    }
+    return {mode: readPref};
+};
+
+var _validateReadPreferenceOption = function(readPref) {
+    if (readPref === null || readPref === undefined) {
+        return;
+    }
+    if (typeof readPref === 'string') {
+        return _validateReadPreferenceString(readPref);
+    }
+    if (typeof readPref !== 'object') {
+        throw new Error("readPreference must be a string or object");
+    }
+    if (!readPref.hasOwnProperty('mode')) {
+        throw new Error("readPreference object must have a 'mode' field");
+    }
+    return readPref;
+};
+
+var _isKnownReadConcernLevel = function(level) {
+    var validLevels = ['local', 'available', 'majority', 'linearizable', 'snapshot'];
+    return validLevels.indexOf(level) !== -1;
+};
+
+var _validateSnapshotConsistency = function(level, causalConsistency) {
+    if (level === 'snapshot' && !causalConsistency) {
+        throw new Error("readConcern snapshot requires causalConsistency");
+    }
+};
+
+var _validateReadConcernLevel = function(level, causalConsistency) {
+    if (!_isKnownReadConcernLevel(level)) {
+        throw new Error("Unknown readConcern level: " + level);
+    }
+    _validateSnapshotConsistency(level, causalConsistency);
+};
+
+var _validateReadConcernOption = function(readConcern, causalConsistency) {
+    if (typeof readConcern !== 'object') {
+        throw new Error("readConcern must be an object");
+    }
+    if (!readConcern.hasOwnProperty('level')) {
+        throw new Error("readConcern must have a 'level' field");
+    }
+    _validateReadConcernLevel(readConcern.level, causalConsistency);
+    return readConcern;
+};
+
+var _isWriteConcernWZero = function(opts) {
+    if (!opts.hasOwnProperty('writeConcern')) {
+        return false;
+    }
+    if (opts.writeConcern === null) {
+        return false;
+    }
+    if (typeof opts.writeConcern !== 'object') {
+        return false;
+    }
+    return opts.writeConcern.w === 0;
+};
+
+var _checkRetryWritesWriteConcern = function(opts) {
+    if (_isWriteConcernWZero(opts)) {
+        throw new Error("retryWrites=true is incompatible with w=0");
+    }
+};
+
+var _validateRetryWritesOption = function(opts, validated) {
+    if (!opts.hasOwnProperty('retryWrites')) {
+        validated.retryWrites = false;
+        return;
+    }
+    if (typeof opts.retryWrites !== 'boolean') {
+        throw new Error("retryWrites must be a boolean");
+    }
+    if (opts.retryWrites) {
+        _checkRetryWritesWriteConcern(opts);
+    }
+    validated.retryWrites = opts.retryWrites;
+};
+
+var _validateWriteConcernWField = function(wc) {
+    if (!wc.hasOwnProperty('w')) {
+        return;
+    }
+    if (typeof wc.w !== 'number' && typeof wc.w !== 'string') {
+        throw new Error("writeConcern.w must be a number or string");
+    }
+};
+
+var _validateWriteConcernOption = function(opts, validated) {
+    if (!opts.hasOwnProperty('writeConcern')) {
+        return;
+    }
+    if (opts.writeConcern === null || typeof opts.writeConcern !== 'object') {
+        return;
+    }
+    _validateWriteConcernWField(opts.writeConcern);
+    validated.writeConcern = opts.writeConcern;
+};
+
+var _validateCausalConsistencyOption = function(opts, validated) {
+    validated.causalConsistency = opts.hasOwnProperty('causalConsistency') ?
+        opts.causalConsistency : true;
+    if (opts.hasOwnProperty('causalConsistency') && typeof opts.causalConsistency !== 'boolean') {
+        throw new Error("causalConsistency must be a boolean");
+    }
+};
+
+var _applyReadPreferenceOption = function(opts, validated) {
+    if (!opts.hasOwnProperty('readPreference')) {
+        return;
+    }
+    var rp = _validateReadPreferenceOption(opts.readPreference);
+    if (rp !== undefined) {
+        validated.readPreference = rp;
+    }
+};
+
+var _validateSessionOptions = function(opts) {
+    if (opts === null || opts === undefined) {
+        return {causalConsistency: true, retryWrites: false};
+    }
+    if (typeof opts !== 'object') {
+        throw new Error("Session options must be an object");
+    }
+    var validated = {};
+    _validateCausalConsistencyOption(opts, validated);
+    _validateRetryWritesOption(opts, validated);
+    _applyReadPreferenceOption(opts, validated);
+    _validateWriteConcernOption(opts, validated);
+    if (opts.hasOwnProperty('readConcern')) {
+        validated.readConcern = _validateReadConcernOption(opts.readConcern, validated.causalConsistency);
+    }
+    return validated;
+};

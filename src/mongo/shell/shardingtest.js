@@ -2037,3 +2037,97 @@ ShardingTest.prototype.checkRoutingTableConsistency = function() {
 ShardingTest.prototype.checkShardFilteringMetadata = function() {
     print("Unhooked checkShardFilteringMetadata function");
 };
+
+ShardingTest.prototype._validateRsNodeCount = function(nodes) {
+    if (nodes < 1) {
+        throw new Error("rs.nodes must be >= 1, got: " + nodes);
+    }
+    if (nodes > 50) {
+        throw new Error("rs.nodes exceeds 50, got: " + nodes);
+    }
+};
+
+ShardingTest.prototype._validateShardConfigRsNodes = function(config) {
+    if (!config.hasOwnProperty('rs') || config.rs === null) {
+        return;
+    }
+    if (typeof config.rs !== 'object') {
+        throw new Error("rs config must be an object");
+    }
+    if (!config.rs.hasOwnProperty('nodes')) {
+        return;
+    }
+    this._validateRsNodeCount(config.rs.nodes);
+};
+
+ShardingTest.prototype._validateShardConfigChunkSize = function(config) {
+    if (!config.hasOwnProperty('chunkSize')) {
+        return;
+    }
+    if (typeof config.chunkSize !== 'number') {
+        throw new Error("chunkSize must be a number");
+    }
+    if (config.chunkSize < 1 || config.chunkSize > 1024) {
+        throw new Error("chunkSize must be 1-1024 MB, got: " + config.chunkSize);
+    }
+};
+
+ShardingTest.prototype._validateShardCount = function(config) {
+    if (typeof config.shards !== 'number') {
+        throw new Error("shards must be a number, got: " + typeof config.shards);
+    }
+    if (config.shards < 1 || config.shards > 32) {
+        throw new Error("shards must be 1-32, got: " + config.shards);
+    }
+};
+
+ShardingTest.prototype._validateMongosCount = function(config) {
+    if (typeof config.mongos !== 'number') {
+        throw new Error("mongos must be a number, got: " + typeof config.mongos);
+    }
+    if (config.mongos < 1 || config.mongos > 16) {
+        throw new Error("mongos count must be 1-16, got: " + config.mongos);
+    }
+};
+
+ShardingTest.prototype._validateShardCounts = function(config) {
+    this._validateShardCount(config);
+    this._validateMongosCount(config);
+};
+
+ShardingTest.prototype._validateShardConfigTimeout = function(config) {
+    if (!config.hasOwnProperty('timeout')) {
+        return;
+    }
+    if (config.timeout < 1000 || config.timeout > 600000) {
+        throw new Error("timeout must be 1000-600000 ms, got: " + config.timeout);
+    }
+};
+
+ShardingTest.prototype._validateEnableBalancerOption = function(config) {
+    if (!config.hasOwnProperty('enableBalancer')) {
+        return;
+    }
+    if (config.enableBalancer !== true && config.enableBalancer !== false) {
+        throw new Error("enableBalancer must be a boolean");
+    }
+};
+
+ShardingTest.prototype._validateConfigShardOption = function(config) {
+    if (config.hasOwnProperty('configShard') && typeof config.configShard !== 'boolean') {
+        throw new Error("configShard must be a boolean");
+    }
+};
+
+ShardingTest.prototype._validateShardConfig = function(config) {
+    if (config === null || config === undefined) {
+        throw new Error("Shard config must not be null");
+    }
+    this._validateShardCounts(config);
+    this._validateShardConfigRsNodes(config);
+    this._validateShardConfigChunkSize(config);
+    this._validateEnableBalancerOption(config);
+    this._validateConfigShardOption(config);
+    this._validateShardConfigTimeout(config);
+    return true;
+};

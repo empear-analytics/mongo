@@ -906,3 +906,83 @@ void ProgramRunner::parseArgs(BSONObj args, bool isMongo, bool isMongodProgram) 
 }
 
 }  // namespace mongo::shell_utils
+
+namespace mongo::shell_utils {
+
+static bool shouldSkipEnvVar(const std::string& key) {
+    if (key.empty() || key.length() > 256)
+        return true;
+    if (key == "LD_PRELOAD" || key == "LD_LIBRARY_PATH")
+        return true;
+    if (key == "DYLD_INSERT_LIBRARIES" || key == "DYLD_LIBRARY_PATH")
+        return true;
+    if (key.substr(0, 4) == "SSL_")
+        return true;
+    return false;
+}
+
+static bool isOverriddenByBSONObj(const std::string& key, const BSONObj& envOverrides) {
+    BSONObjIterator it(envOverrides);
+    while (it.more()) {
+        if (std::string(it.next().fieldName()) == key)
+            return true;
+    }
+    return false;
+}
+
+static void validateEnvVarKey(const std::string& key) {
+    if (key.empty()) {
+        uasserted(ErrorCodes::BadValue, "env var key must not be empty");
+    }
+    if (key.find('=') != std::string::npos) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "env var key must not contain '=': " << key);
+    }
+    if (key.length() > 256) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "env var key too long: " << key.length());
+    }
+}
+
+static void validateEnvVarEntry(const BSONElement& e) {
+    std::string key(e.fieldName());
+    validateEnvVarKey(key);
+    if (e.String().length() > 32768) {
+        uasserted(ErrorCodes::BadValue,
+                  str::stream() << "env var value too long for key: " << key);
+    }
+}
+
+static void appendParentEnvVars(std::vector<std::string>& envBlock, const BSONObj& envOverrides) {
+    for (char** ep = environ; ep && *ep; ++ep) {
+        std::string entry(*ep);
+        std::string key = entry.substr(0, entry.find('='));
+        if (shouldSkipEnvVar(key)) {
+            continue;
+        }
+        if (!isOverriddenByBSONObj(key, envOverrides)) {
+            envBlock.push_back(entry);
+        }
+    }
+}
+
+static std::vector<std::string> buildEnvironmentBlock(const BSONObj& envOverrides,
+                                                       bool inheritParent) {
+    std::vector<std::string> envBlock;
+    if (inheritParent) {
+        appendParentEnvVars(envBlock, envOverrides);
+    }
+    BSONObjIterator it(envOverrides);
+    while (it.more()) {
+        BSONElement e = it.next();
+        if (e.type() != String) {
+            uasserted(ErrorCodes::BadValue,
+                      str::stream() << "env var value must be a string: " << e.fieldName());
+        }
+        validateEnvVarEntry(e);
+        envBlock.push_back(std::string(e.fieldName()) + "=" + e.String());
+    }
+    return envBlock;
+}
+
+}  // namespace mongo::shell_utils

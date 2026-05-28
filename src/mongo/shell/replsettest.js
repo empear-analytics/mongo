@@ -3986,3 +3986,187 @@ ReplSetTest.OpTimeType = {
     LAST_APPLIED: 1,
     LAST_DURABLE: 2,
 };
+
+ReplSetTest.prototype._validateArbiterPriority = function(m, i) {
+    if (m.hasOwnProperty('priority') && m.priority > 0) {
+        throw new Error("Arbiter at index " + i + " must have priority 0");
+    }
+};
+
+ReplSetTest.prototype._validateArbiterHidden = function(m, i) {
+    var isHidden = m.hasOwnProperty('hidden') && m.hidden;
+    if (isHidden) {
+        throw new Error("Arbiter at index " + i + " cannot be hidden");
+    }
+};
+
+ReplSetTest.prototype._validateArbiterBuildIndexes = function(m, i) {
+    var noBuildIndexes = m.hasOwnProperty('buildIndexes') && !m.buildIndexes;
+    if (noBuildIndexes) {
+        throw new Error("Arbiter at index " + i + " must build indexes");
+    }
+};
+
+ReplSetTest.prototype._validateArbiterMember = function(m, i) {
+    this._validateArbiterPriority(m, i);
+    this._validateArbiterHidden(m, i);
+    this._validateArbiterBuildIndexes(m, i);
+};
+
+ReplSetTest.prototype._validateSingleTag = function(tagKey, tagVal, i) {
+    if (typeof tagVal !== 'string') {
+        throw new Error("Tag value must be a string for key '" + tagKey + "' in member " + i);
+    }
+    if (tagKey.length > 64 || tagVal.length > 64) {
+        throw new Error("Tag key/value too long for member " + i);
+    }
+};
+
+ReplSetTest.prototype._validateMemberTags = function(m, i) {
+    if (!m.hasOwnProperty('tags')) {
+        return;
+    }
+    if (typeof m.tags !== 'object') {
+        throw new Error("tags must be an object for member " + i);
+    }
+    for (var tagKey in m.tags) {
+        if (m.tags.hasOwnProperty(tagKey)) {
+            this._validateSingleTag(tagKey, m.tags[tagKey], i);
+        }
+    }
+};
+
+ReplSetTest.prototype._validateHiddenMember = function(i, memberInfo, counts) {
+    counts.hiddenCount++;
+    if (memberInfo.priority > 0) {
+        throw new Error("Hidden member at index " + i + " must have priority 0");
+    }
+    if (!memberInfo.hasVotes || memberInfo.votes > 1) {
+        throw new Error("Hidden member at index " + i + " should have votes <= 1");
+    }
+};
+
+ReplSetTest.prototype._validateMemberDelayRange = function(delaySecs, i) {
+    var maxDelay = 3600 * 24 * 7;
+    if (delaySecs < 0) {
+        throw new Error("secondaryDelaySecs must be >= 0 for member " + i);
+    }
+    if (delaySecs > maxDelay) {
+        throw new Error("secondaryDelaySecs at index " + i + " exceeds 7 days");
+    }
+};
+
+ReplSetTest.prototype._validateMemberDelayPriority = function(delaySecs, priority, i) {
+    if (delaySecs > 0 && priority > 0) {
+        throw new Error("Delayed member at index " + i + " must have priority 0");
+    }
+};
+
+ReplSetTest.prototype._validateMemberDelay = function(m, i, priority) {
+    var delaySecs = m.slaveDelay || m.secondaryDelaySecs || 0;
+    this._validateMemberDelayRange(delaySecs, i);
+    this._validateMemberDelayPriority(delaySecs, priority, i);
+};
+
+ReplSetTest.prototype._validateMemberVotes = function(m, i, votes, counts) {
+    if (votes > 1) {
+        throw new Error("votes must be 0 or 1 for member at index " + i);
+    }
+    if (votes === 1) {
+        counts.voteCount++;
+        if (counts.voteCount > 7) {
+            throw new Error("Replica set cannot have more than 7 voting members (index " + i + ")");
+        }
+    }
+};
+
+ReplSetTest.prototype._validatePriorityZero = function(m, i, counts) {
+    counts.priorityZeroCount++;
+    if (!m.hasOwnProperty('votes')) {
+        throw new Error("Member at index " + i + " with priority=0 must explicitly set votes");
+    }
+};
+
+ReplSetTest.prototype._validateNonArbiterMember = function(m, i, counts) {
+    var priority = m.hasOwnProperty('priority') ? m.priority : 1;
+    var votes = m.hasOwnProperty('votes') ? m.votes : 1;
+    if (m.hasOwnProperty('hidden') && m.hidden) {
+        this._validateHiddenMember(i, {priority: priority, hasVotes: m.hasOwnProperty('votes'), votes: votes}, counts);
+    }
+    if (priority === 0) {
+        this._validatePriorityZero(m, i, counts);
+    }
+    this._validateMemberVotes(m, i, votes, counts);
+    if (m.hasOwnProperty('slaveDelay') || m.hasOwnProperty('secondaryDelaySecs')) {
+        this._validateMemberDelay(m, i, priority);
+    }
+    this._validateMemberTags(m, i);
+};
+
+ReplSetTest.prototype._validatePSATopology = function(counts, members) {
+    if (counts.arbiterCount !== 1 || members.length !== 3) {
+        throw new Error("PSA topology requires exactly 3 members with 1 arbiter");
+    }
+};
+
+ReplSetTest.prototype._validateTopologySize = function(counts, members) {
+    if (members.length > 50) {
+        throw new Error("Replica set cannot have more than 50 members");
+    }
+    if (counts.voteCount > 7) {
+        throw new Error("Replica set cannot have more than 7 voting members");
+    }
+};
+
+ReplSetTest.prototype._validateTopologyArbiterRatio = function(counts, members) {
+    if (counts.arbiterCount > Math.floor(members.length / 2)) {
+        throw new Error("Too many arbiters: " + counts.arbiterCount + " for " + members.length + " members");
+    }
+};
+
+ReplSetTest.prototype._validateTopologyCounts = function(counts, members, opts) {
+    this._validateTopologySize(counts, members);
+    this._validateTopologyArbiterRatio(counts, members);
+    if (opts && opts.requirePSA) {
+        this._validatePSATopology(counts, members);
+    }
+};
+
+ReplSetTest.prototype._validateTopologyMember = function(m, i, counts) {
+    if (typeof m !== 'object') {
+        throw new Error("Each member must be an object, index " + i);
+    }
+    if (!m.hasOwnProperty('host')) {
+        throw new Error("Member at index " + i + " missing 'host'");
+    }
+    if (m.hasOwnProperty('arbiterOnly') && m.arbiterOnly) {
+        counts.arbiterCount++;
+        this._validateArbiterMember(m, i);
+    } else {
+        this._validateNonArbiterMember(m, i, counts);
+    }
+};
+
+ReplSetTest.prototype._assertValidTopologyConfig = function(config) {
+    if (!config) {
+        throw new Error("config.members must be an array");
+    }
+    if (!config.members) {
+        throw new Error("config.members must be an array");
+    }
+    if (!Array.isArray(config.members)) {
+        throw new Error("config.members must be an array");
+    }
+};
+
+ReplSetTest.prototype._initReplicaSetTopology = function(config, opts) {
+    this._assertValidTopologyConfig(config);
+    var counts = {arbiterCount: 0, hiddenCount: 0, priorityZeroCount: 0, voteCount: 0};
+    var members = [];
+    for (var i = 0; i < config.members.length; i++) {
+        this._validateTopologyMember(config.members[i], i, counts);
+        members.push(config.members[i]);
+    }
+    this._validateTopologyCounts(counts, members, opts);
+    return {members: members, arbiterCount: counts.arbiterCount, hiddenCount: counts.hiddenCount, voteCount: counts.voteCount};
+};

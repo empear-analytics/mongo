@@ -909,3 +909,108 @@ DBCollection.prototype.findOneAndUpdate = function(filter, update, options) {
     // Execute findAndModify
     return this.findAndModify(cmd);
 };
+
+function _validateCollectionName(collectionName) {
+    if (typeof collectionName !== 'string' || collectionName.length === 0) {
+        throw new Error("collectionName must be a non-empty string");
+    }
+    if (collectionName.indexOf('$') !== -1) {
+        throw new Error("collectionName must not contain '$': " + collectionName);
+    }
+    if (collectionName.length > 120) {
+        throw new Error("collectionName too long: " + collectionName.length + " (max 120)");
+    }
+}
+
+function _validateOrderedAllowed(opts, operationType) {
+    if (operationType !== 'insert' && opts.ordered === true) {
+        throw new Error("ordered is only valid for insert operations");
+    }
+}
+
+function _validateOrderedOption(opts, operationType) {
+    if (!opts.hasOwnProperty('ordered')) {
+        return;
+    }
+    if (typeof opts.ordered !== 'boolean') {
+        throw new Error("ordered must be a boolean");
+    }
+    _validateOrderedAllowed(opts, operationType);
+}
+
+function _validateUpsertAllowed(operationType) {
+    if (operationType === 'delete') {
+        throw new Error("upsert is not valid for delete operations");
+    }
+}
+
+function _validateUpsertOption(opts, operationType) {
+    if (!opts.hasOwnProperty('upsert')) {
+        return;
+    }
+    if (typeof opts.upsert !== 'boolean') {
+        throw new Error("upsert must be a boolean");
+    }
+    _validateUpsertAllowed(operationType);
+}
+
+function _validateBooleanOption(opts, field, allowedOps, operationType) {
+    if (!opts.hasOwnProperty(field)) {
+        return;
+    }
+    if (typeof opts[field] !== 'boolean') {
+        throw new Error(field + " must be a boolean");
+    }
+    if (allowedOps.indexOf(operationType) === -1) {
+        throw new Error(field + " is only valid for " + allowedOps.join('/') + " operations");
+    }
+}
+
+function _validateWriteConcernOpt(opts) {
+    if (!opts.hasOwnProperty('writeConcern')) {
+        return;
+    }
+    if (opts.writeConcern === null) {
+        return;
+    }
+    if (typeof opts.writeConcern !== 'object') {
+        throw new Error("writeConcern must be an object");
+    }
+}
+
+function _validateBypassDocValidation(opts) {
+    if (!opts.hasOwnProperty('bypassDocumentValidation')) {
+        return;
+    }
+    if (typeof opts.bypassDocumentValidation !== 'boolean') {
+        throw new Error("bypassDocumentValidation must be a boolean");
+    }
+}
+
+function _validateOperationType(operationType) {
+    if (typeof operationType !== 'string' || operationType.length === 0) {
+        throw new Error("operationType must be a non-empty string");
+    }
+    var validOps = ['insert', 'update', 'delete', 'replace'];
+    if (validOps.indexOf(operationType) === -1) {
+        throw new Error("Unknown operationType: " + operationType);
+    }
+}
+
+// Validates write options before executing a write command
+function _validateWriteOptions(opts, collectionName, operationType) {
+    if (opts === null || opts === undefined) {
+        throw new Error("Options must not be null for operation: " + operationType);
+    }
+    if (typeof opts !== 'object') {
+        throw new Error("Options must be an object, got: " + typeof opts);
+    }
+    _validateCollectionName(collectionName);
+    _validateOperationType(operationType);
+    _validateWriteConcernOpt(opts);
+    _validateBypassDocValidation(opts);
+    _validateOrderedOption(opts, operationType);
+    _validateUpsertOption(opts, operationType);
+    _validateBooleanOption(opts, 'multi', ['update', 'delete'], operationType);
+    return true;
+}
